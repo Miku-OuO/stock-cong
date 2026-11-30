@@ -1,6 +1,9 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import threading
+import time
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -15,7 +18,7 @@ st.markdown("""<style>
 @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap');
 html, body, [class*="css"], .stMarkdown, button, input {font-family:'Noto Sans TC', sans-serif;}
 .stApp {background: linear-gradient(180deg,#eefbe7 0%,#fffaf0 45%,#fff5f8 100%);}
-.block-container {padding-top:1.4rem; max-width:860px;}
+.block-container {padding-top:3.2rem; max-width:860px;}
 header[data-testid="stHeader"] {background:transparent;}
 
 .hero {background:linear-gradient(135deg,#7ed957 0%,#43b97f 100%); color:white; border-radius:28px;
@@ -41,7 +44,8 @@ div[class*="st-key-card"]:hover .play {transform:translateY(-3px); box-shadow:0 
 div[class*="st-key-btn"] {position:absolute !important; inset:0 !important; z-index:5; margin:0 !important; height:100% !important;}
 div[class*="st-key-btn"] div[data-testid="stButton"], div[class*="st-key-btn"] button {width:100% !important; height:100% !important;}
 div[class*="st-key-btn"] button {opacity:0; cursor:pointer;}
-.st-key-cards {gap:12px !important;}
+.st-key-cards {gap:14px !important;}
+.st-key-cards div[data-testid="stHorizontalBlock"] {margin-bottom:14px !important;}
 .st-key-cards div[data-testid="stHorizontalBlock"] {flex-wrap:nowrap !important; gap:12px !important;}
 .st-key-cards div[data-testid="stColumn"] {min-width:0 !important; flex:1 1 0 !important; width:auto !important;}
 .play .emo {font-size:2rem; line-height:1;}
@@ -79,7 +83,8 @@ div[data-testid="stExpander"] summary svg {color:#43b97f;}
 div[data-testid="stExpander"] a {color:#1f5fbf; text-decoration:none;}
 .note {background:#fff7e0; border-radius:14px; padding:10px 14px; font-size:.88rem; color:#7a5a00; margin:8px 0;}
 .foot {text-align:center; color:#a0a8a0; font-size:.78rem; margin:2rem 0 1rem;}
-div[data-testid="stTabs"] button p {font-size:1rem; font-weight:700;}
+div[data-testid="stTabs"] button p {font-size:1rem; font-weight:700; color:#5b6658;}
+button[data-variant="segmented_control"] p, button[data-variant="segmented_control"] span {color:#2d3b2a;}
 div[data-testid="stTabs"] button[aria-selected="true"] p {color:#2f9a5c;}
 div[data-baseweb="tab-highlight"] {background-color:#43b97f !important;}
 button[data-variant="segmented_control"] {background:white !important; border-radius:99px !important;}
@@ -100,35 +105,106 @@ THIN = 0.002
 
 
 # ======================= 資料 =======================
-@st.cache_data(ttl=60 * 60 * 12, show_spinner="🌱 正在取得股票清單…")
-def load_universe(market):
-    return core.get_universe(market)
+# 所有使用者共用一份資料（不複製）。資料過期時先給舊的、在背景更新；另一個市場也在背景先準備好。
+DATA_TTL, RECENT_TTL = 60 * 60 * 3, 60 * 15
+DEFAULT_COST = {"台股": S.costs_for("台股", tw_disc=0.28), "美股": S.costs_for("美股", us_fee=0.002)}
 
 
-@st.cache_data(ttl=60 * 60 * 3, show_spinner="🌱 第一次打開要下載幾百支股票的股價，大約 2～4 分鐘，先去倒杯水吧 🥤")
-def load_daily(market, tickers):
-    d = core.load_daily(list(tickers) + [core.MARKETS[market]["bench"]])
-    return d, d.pop(core.MARKETS[market]["bench"])
+@st.cache_resource
+def hub():
+    return dict(lock=threading.Lock(), data={}, recent={}, research={}, busy=set())
 
 
-@st.cache_data(ttl=60 * 60 * 6, show_spinner="🌱 正在下載盤中資料…")
-def load_hourly(market, tickers):
-    return core.load_hourly(tickers, core.MARKETS[market]["tz"])
+def _build_market(market):
+    cfg = core.MARKETS[market]
+    uni = core.get_universe(market)
+    daily = core.load_daily(list(uni.ticker) + [cfg["bench"]])
+    bench = daily.pop(cfg["bench"])
+    hot = list(uni.ticker[: cfg["n_hourly"]])
+    hourly = core.load_hourly(hot, cfg["tz"])
+    return dict(uni=uni, daily=daily, bench=bench, hot=hot, hourly=hourly, t=time.time())
 
 
-@st.cache_data(ttl=60 * 10, show_spinner=False)
-def load_recent_hourly(market, tickers):
-    return core.load_hourly(tickers, core.MARKETS[market]["tz"], period="5d")
+def _run_bg(job, fn):
+    H = hub()
+    with H["lock"]:
+        if job in H["busy"]:
+            return
+        H["busy"].add(job)
+
+    def work():
+        try:
+            fn()
+        except Exception:
+            pass
+        finally:
+            with H["lock"]:
+                H["busy"].discard(job)
+    threading.Thread(target=work, daemon=True).start()
 
 
-@st.cache_data(ttl=60 * 60 * 3, show_spinner="🌱 正在幫你試算各種玩法，快好了…")
-def research(_daily, _hourly, _bench, market, key, cst_key):
-    return S.run_all(market, _daily, _hourly, _bench, dict(cst_key), _pools(market))
+def _refresh_market(market):
+    """下載＋預設手續費的回測都算好，才一次換上去，使用者不會看到算到一半的狀態。"""
+    H = hub()
+    d = _build_market(market)
+    rec = (time.time(), core.load_hourly(d["hot"], core.MARKETS[market]["tz"], period="5d"))
+    _research_for(d, market, DEFAULT_COST[market])
+    H["recent"][market] = rec
+    H["data"][market] = d
 
 
-def _pools(market):
-    u = load_universe(market)
-    return {p: list(u.ticker[u.pool == p]) for p in core.POOL_NAMES}
+def get_market(market):
+    H = hub()
+    d = H["data"].get(market)
+    if d is None:                                   # 第一次：只能等
+        while ("m", market) in H["busy"]:
+            time.sleep(1)
+            d = H["data"].get(market)
+            if d is not None:
+                return d
+        _run_bg(("m", market), lambda: _refresh_market(market))
+        while H["data"].get(market) is None:
+            time.sleep(1)
+            if ("m", market) not in H["busy"] and H["data"].get(market) is None:
+                raise RuntimeError("下載失敗")
+        return H["data"][market]
+    if time.time() - d["t"] > DATA_TTL:             # 過期：先用舊的，背景更新
+        _run_bg(("m", market), lambda: _refresh_market(market))
+    return d
+
+
+def get_recent(market, hot):
+    H = hub()
+    r = H["recent"].get(market)
+    if r is None or time.time() - r[0] > RECENT_TTL:
+        _run_bg(("r", market), lambda: H["recent"].__setitem__(
+            market, (time.time(), core.load_hourly(hot, core.MARKETS[market]["tz"], period="5d"))))
+    return r[1] if r else {}
+
+
+def get_research(market, cst):
+    return _research_for(hub()["data"][market], market, cst)
+
+
+def _research_for(d, market, cst):
+    H = hub()
+    key = (market, d["t"], tuple(sorted(cst.items())))
+    if key in H["research"]:
+        return H["research"][key]
+    pools = {p: list(d["uni"].ticker[d["uni"].pool == p]) for p in core.POOL_NAMES}
+    res = S.run_all(market, d["daily"], d["hourly"], d["bench"], cst, pools)
+    with H["lock"]:
+        old = [k for k in H["research"] if k[0] == market and k[1] < d["t"] - DATA_TTL * 2]
+        for k in old:
+            H["research"].pop(k, None)
+        H["research"][key] = res
+    return res
+
+
+def prefetch_other(market):
+    other = [m for m in core.MARKETS if m != market][0]
+    if hub()["data"].get(other) is None:
+        _run_bg(("m", other), lambda: _refresh_market(other))
 
 
 @st.cache_data(ttl=60 * 30, show_spinner=False)
@@ -139,6 +215,11 @@ def news(market, code, nm):
 @st.cache_data(ttl=60 * 30, show_spinner=False)
 def mnews(market):
     return core.market_news(market)
+
+
+def _pools(market):
+    u = hub()["data"][market]["uni"]
+    return {p: list(u.ticker[u.pool == p]) for p in core.POOL_NAMES}
 
 
 def pct(x, d=1):
@@ -200,17 +281,17 @@ with top_r:
             st.caption("美股沒有證交稅。很多複委託有每筆最低收費。")
 
 try:
-    uni = load_universe(market)
-    daily, bench = load_daily(market, tuple(uni.ticker))
-    hot = tuple(uni.ticker[: cfg["n_hourly"]])
-    hourly = load_hourly(market, hot)
+    if hub()["data"].get(market) is None:
+        with st.spinner("🌱 第一次打開要下載幾百支股票的股價，大約 3～5 分鐘，先去倒杯水吧 🥤"):
+            D = get_market(market)
+    else:
+        D = get_market(market)
 except Exception as e:
     st.error(f"😵 抓資料失敗：{e}。等一下再重新整理看看。")
     st.stop()
-try:
-    recent = load_recent_hourly(market, hot)
-except Exception:
-    recent = {}
+uni, daily, bench, hourly, hot = D["uni"], D["daily"], D["bench"], D["hourly"], D["hot"]
+recent = get_recent(market, hot)
+prefetch_other(market)
 
 NAMES, CODES = dict(zip(uni.ticker, uni.name)), dict(zip(uni.ticker, uni.code))
 
@@ -225,7 +306,11 @@ last_day = bench.index[-1]
 mins = now.hour * 60 + now.minute
 open_min, close_min = (9 * 60, 13 * 60 + 30) if market == "台股" else (9 * 60 + 30, 16 * 60)
 intraday_open = last_day == today and open_min <= mins < close_min
-R = research(daily, hourly, bench, market, str(last_day.date()), tuple(sorted(cst.items())))
+if (market, D["t"], tuple(sorted(cst.items()))) in hub()["research"]:
+    R = get_research(market, cst)
+else:
+    with st.spinner("🌱 正在用新的手續費重新試算，大約 1 分鐘…"):
+        R = get_research(market, cst)
 champs = R["champs"]
 pools = _pools(market)
 
