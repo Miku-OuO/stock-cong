@@ -227,3 +227,9 @@ def market_news(market, limit=6):
         except Exception:
             pass
     return out
+
+
+# ---------------- 手續費選項（App 和每日預算共用） ----------------
+TW_FEE_OPTIONS = {"不打折": 1.0, "6 折": 0.6, "5 折": 0.5, "2.8 折": 0.28, "2 折": 0.2}
+US_FEE_OPTIONS = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5]   # 複委託手續費 %（買賣各一次）
+TAIL_DAYS = 300                                             # App 只需要最近這麼多天的日 K

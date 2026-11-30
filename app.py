@@ -1,8 +1,13 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import gzip
+import os
+import pickle
 import threading
 import time
+
+import requests
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -105,31 +110,25 @@ THIN = 0.002
 
 
 # ======================= 資料 =======================
-# 所有使用者共用一份資料（不複製）。資料過期時先給舊的、在背景更新；另一個市場也在背景先準備好。
-DATA_TTL, RECENT_TTL = 60 * 60 * 3, 60 * 15
-DEFAULT_COST = {"台股": S.costs_for("台股", tw_disc=0.28), "美股": S.costs_for("美股", us_fee=0.002)}
+# 每天收盤後 GitHub 會自動跑 build_data.py，把下載＋回測的結果存到 data 分支。
+# App 只要下載那個小檔案（幾秒），不用自己算。抓不到時才退回自己下載、自己算（會比較慢）。
+DATA_URL = os.environ.get("STOCK_CONG_DATA_URL",
+                          "https://raw.githubusercontent.com/Miku-OuO/stock-cong/data/data/{code}.pkl.gz")
+MCODE = {"台股": "tw", "美股": "us"}
+SNAP_TTL, RECENT_TTL = 60 * 20, 60 * 15
+DEFAULT_FEE = {"台股": "2.8 折", "美股": "0.2%"}
 
 
 @st.cache_resource
 def hub():
-    return dict(lock=threading.Lock(), data={}, recent={}, research={}, busy=set())
-
-
-def _build_market(market):
-    cfg = core.MARKETS[market]
-    uni = core.get_universe(market)
-    daily = core.load_daily(list(uni.ticker) + [cfg["bench"]])
-    bench = daily.pop(cfg["bench"])
-    hot = list(uni.ticker[: cfg["n_hourly"]])
-    hourly = core.load_hourly(hot, cfg["tz"])
-    return dict(uni=uni, daily=daily, bench=bench, hot=hot, hourly=hourly, t=time.time())
+    return dict(lock=threading.Lock(), snap={}, recent={}, busy=set())
 
 
 def _run_bg(job, fn):
     H = hub()
     with H["lock"]:
         if job in H["busy"]:
-            return
+            return False
         H["busy"].add(job)
 
     def work():
@@ -141,70 +140,99 @@ def _run_bg(job, fn):
             with H["lock"]:
                 H["busy"].discard(job)
     threading.Thread(target=work, daemon=True).start()
+    return True
 
 
-def _refresh_market(market):
-    """下載＋預設手續費的回測都算好，才一次換上去，使用者不會看到算到一半的狀態。"""
+def _fetch_snap(market):
+    url = DATA_URL.format(code=MCODE[market])
+    if url.startswith("http"):
+        r = requests.get(url, timeout=60)
+        r.raise_for_status()
+        raw = r.content
+    else:
+        with open(url, "rb") as f:
+            raw = f.read()
+    snap = pickle.loads(gzip.decompress(raw))
+    snap["source"] = "precomputed"
+    return snap
+
+
+def _live_snap(market):
+    """備用：自己下載、自己算（第一次要好幾分鐘）。"""
+    cfg = core.MARKETS[market]
+    uni = core.get_universe(market)
+    daily = core.load_daily(list(uni.ticker) + [cfg["bench"]])
+    bench = daily.pop(cfg["bench"])
+    hot = list(uni.ticker[: cfg["n_hourly"]])
+    hourly = core.load_hourly(hot, cfg["tz"])
+    recent = core.load_hourly(hot, cfg["tz"], period="5d")
+    uni = uni[uni.ticker.isin(daily)].reset_index(drop=True)
+    pools = {p: list(uni.ticker[uni.pool == p]) for p in core.POOL_NAMES}
+    snap = dict(market=market, built_at=time.time(), last_day=bench.index[-1], uni=uni, daily=daily, bench=bench,
+                hot=hot, recent=recent, research={}, source="live", _full=(daily, hourly, bench, pools))
+    _research(snap, market, DEFAULT_FEE[market])
+    return snap
+
+
+def _load_snap(market):
     H = hub()
-    d = _build_market(market)
-    rec = (time.time(), core.load_hourly(d["hot"], core.MARKETS[market]["tz"], period="5d"))
-    _research_for(d, market, DEFAULT_COST[market])
-    H["recent"][market] = rec
-    H["data"][market] = d
+    try:
+        snap = _fetch_snap(market)
+    except Exception:
+        snap = _live_snap(market)
+    H["snap"][market] = (time.time(), snap)
 
 
-def get_market(market):
+def get_snap(market):
     H = hub()
-    d = H["data"].get(market)
-    if d is None:                                   # 第一次：只能等
-        while ("m", market) in H["busy"]:
-            time.sleep(1)
-            d = H["data"].get(market)
-            if d is not None:
-                return d
-        _run_bg(("m", market), lambda: _refresh_market(market))
-        while H["data"].get(market) is None:
-            time.sleep(1)
-            if ("m", market) not in H["busy"] and H["data"].get(market) is None:
+    cur = H["snap"].get(market)
+    if cur is None:
+        _run_bg(("s", market), lambda: _load_snap(market))
+        while H["snap"].get(market) is None:
+            if ("s", market) not in H["busy"] and H["snap"].get(market) is None:
                 raise RuntimeError("下載失敗")
-        return H["data"][market]
-    if time.time() - d["t"] > DATA_TTL:             # 過期：先用舊的，背景更新
-        _run_bg(("m", market), lambda: _refresh_market(market))
-    return d
+            time.sleep(0.3)
+        return H["snap"][market][1]
+    if time.time() - cur[0] > SNAP_TTL:          # 每 20 分鐘看看有沒有新的一天的資料（背景）
+        _run_bg(("s", market), lambda: _load_snap(market))
+    return cur[1]
 
 
-def get_recent(market, hot):
+def _research(snap, market, fee_key):
+    if fee_key in snap["research"]:
+        return snap["research"][fee_key]
+    if "_full" not in snap:
+        return None
+    daily, hourly, bench, pools = snap["_full"]
+    cst = S.costs_for("台股", tw_disc=core.TW_FEE_OPTIONS[fee_key]) if market == "台股" else \
+        S.costs_for("美股", us_fee=float(fee_key.rstrip("%")) / 100)
+    snap["research"][fee_key] = S.run_all(market, daily, hourly, bench, cst, pools)
+    return snap["research"][fee_key]
+
+
+def market_is_open(market):
+    now = datetime.now(ZoneInfo(core.MARKETS[market]["tz"]))
+    m = now.hour * 60 + now.minute
+    lo, hi = (8 * 60 + 50, 13 * 60 + 40) if market == "台股" else (9 * 60 + 20, 16 * 60 + 10)
+    return now.weekday() < 5 and lo <= m <= hi
+
+
+def get_recent(market, snap):
+    """盤中每 15 分鐘在背景更新當沖要用的小時 K；不在盤中就用預先算好的。"""
     H = hub()
     r = H["recent"].get(market)
-    if r is None or time.time() - r[0] > RECENT_TTL:
+    if market_is_open(market) and (r is None or time.time() - r[0] > RECENT_TTL):
         _run_bg(("r", market), lambda: H["recent"].__setitem__(
-            market, (time.time(), core.load_hourly(hot, core.MARKETS[market]["tz"], period="5d"))))
-    return r[1] if r else {}
-
-
-def get_research(market, cst):
-    return _research_for(hub()["data"][market], market, cst)
-
-
-def _research_for(d, market, cst):
-    H = hub()
-    key = (market, d["t"], tuple(sorted(cst.items())))
-    if key in H["research"]:
-        return H["research"][key]
-    pools = {p: list(d["uni"].ticker[d["uni"].pool == p]) for p in core.POOL_NAMES}
-    res = S.run_all(market, d["daily"], d["hourly"], d["bench"], cst, pools)
-    with H["lock"]:
-        old = [k for k in H["research"] if k[0] == market and k[1] < d["t"] - DATA_TTL * 2]
-        for k in old:
-            H["research"].pop(k, None)
-        H["research"][key] = res
-    return res
+            market, (time.time(), core.load_hourly(snap["hot"], core.MARKETS[market]["tz"], period="5d"))))
+    if r is not None and r[0] > snap["built_at"]:
+        return r[1]
+    return snap["recent"]
 
 
 def prefetch_other(market):
     other = [m for m in core.MARKETS if m != market][0]
-    if hub()["data"].get(other) is None:
-        _run_bg(("m", other), lambda: _refresh_market(other))
+    if hub()["snap"].get(other) is None:
+        _run_bg(("s", other), lambda: _load_snap(other))
 
 
 @st.cache_data(ttl=60 * 30, show_spinner=False)
@@ -217,9 +245,6 @@ def mnews(market):
     return core.market_news(market)
 
 
-def _pools(market):
-    u = hub()["data"][market]["uni"]
-    return {p: list(u.ticker[u.pool == p]) for p in core.POOL_NAMES}
 
 
 def pct(x, d=1):
@@ -269,28 +294,27 @@ cfg = core.MARKETS[market]
 with top_r:
     with st.popover("⚙️ 手續費", use_container_width=True):
         if market == "台股":
-            fee_label = st.radio("券商手續費打幾折？", ["不打折", "6 折", "5 折", "2.8 折", "2 折"], index=3)
-            cst = S.costs_for("台股", tw_disc={"不打折": 1.0, "6 折": 0.6, "5 折": 0.5, "2.8 折": 0.28, "2 折": 0.2}[fee_label])
-            fee_label = f"手續費 {fee_label}"
+            fee_key = st.radio("券商手續費打幾折？", list(core.TW_FEE_OPTIONS), index=3)
+            fee_label = f"手續費 {fee_key}"
             st.caption("另外會扣證交稅（一般 0.3%、當沖 0.15%）。")
         else:
-            fee_pct = st.select_slider("複委託手續費（買賣各一次）", [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5], value=0.2,
+            fee_pct = st.select_slider("複委託手續費（買賣各一次）", core.US_FEE_OPTIONS, value=0.2,
                                        format_func=lambda x: f"{x}%")
-            fee_label = f"複委託 {fee_pct}%"
-            cst = S.costs_for("美股", us_fee=fee_pct / 100)
+            fee_key, fee_label = f"{fee_pct}%", f"複委託 {fee_pct}%"
             st.caption("美股沒有證交稅。很多複委託有每筆最低收費。")
 
 try:
-    if hub()["data"].get(market) is None:
-        with st.spinner("🌱 第一次打開要下載幾百支股票的股價，大約 3～5 分鐘，先去倒杯水吧 🥤"):
-            D = get_market(market)
+    if hub()["snap"].get(market) is None:
+        with st.spinner("🌱 正在載入資料，幾秒就好…"):
+            snap = get_snap(market)
     else:
-        D = get_market(market)
+        snap = get_snap(market)
 except Exception as e:
     st.error(f"😵 抓資料失敗：{e}。等一下再重新整理看看。")
     st.stop()
-uni, daily, bench, hourly, hot = D["uni"], D["daily"], D["bench"], D["hourly"], D["hot"]
-recent = get_recent(market, hot)
+uni, daily, bench, hot = snap["uni"], snap["daily"], snap["bench"], snap["hot"]
+hot_set = set(hot)
+recent = get_recent(market, snap)
 prefetch_other(market)
 
 NAMES, CODES = dict(zip(uni.ticker, uni.name)), dict(zip(uni.ticker, uni.code))
@@ -306,13 +330,13 @@ last_day = bench.index[-1]
 mins = now.hour * 60 + now.minute
 open_min, close_min = (9 * 60, 13 * 60 + 30) if market == "台股" else (9 * 60 + 30, 16 * 60)
 intraday_open = last_day == today and open_min <= mins < close_min
-if (market, D["t"], tuple(sorted(cst.items()))) in hub()["research"]:
-    R = get_research(market, cst)
+if fee_key in snap["research"]:
+    R = snap["research"][fee_key]
 else:
     with st.spinner("🌱 正在用新的手續費重新試算，大約 1 分鐘…"):
-        R = get_research(market, cst)
+        R = _research(snap, market, fee_key) or snap["research"][DEFAULT_FEE[market]]
 champs = R["champs"]
-pools = _pools(market)
+pools = {p: list(uni.ticker[uni.pool == p]) for p in core.POOL_NAMES}
 
 st.markdown(f"""<div class='hero'><div class='bubble'>🌱</div>
 <h1>股市蔥蔥蔥</h1><p>每天幫你挑股票，賺多少、賠多少都老實說 🧅</p>
@@ -322,13 +346,23 @@ st.markdown(f"""<div class='hero'><div class='bubble'>🌱</div>
 
 
 def todays(play, pool):
+    memo = hub().setdefault("today_memo", {})
+    key = (market, snap["built_at"], id(recent), fee_key, play, pool, str(today.date()))
+    if key not in memo:
+        if len(memo) > 200:
+            memo.clear()
+        memo[key] = _todays(play, pool)
+    return memo[key]
+
+
+def _todays(play, pool):
     ch = champs.get((play, pool))
     if ch is None:
         return None, [], "none"
     codes = [c for c in pools[pool] if c in daily]
     if play in ("波段", "隔日沖"):
         return ch, S.today_daily(daily, play, ch, codes, market), "daily"
-    return (ch, *S.today_intraday(recent, daily, play, ch, [c for c in codes if c in hourly], today))
+    return (ch, *S.today_intraday(recent, daily, play, ch, [c for c in codes if c in hot_set], today))
 
 
 def status(ch, picks, state):

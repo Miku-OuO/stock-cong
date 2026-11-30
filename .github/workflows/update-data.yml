@@ -1,0 +1,57 @@
+name: 每日更新股市資料
+
+on:
+  schedule:
+    - cron: "10 6 * * 1-5"    # 台股收盤後：台灣時間週一～五 14:10
+    - cron: "40 21 * * 1-5"   # 美股收盤後：台灣時間週二～六 清晨 5:40
+  workflow_dispatch:           # 也可以在 Actions 頁面手動按「Run workflow」
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-data
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 安裝套件
+        run: pip install -r requirements.txt
+
+      - name: 取回上次算好的資料
+        run: git checkout origin/data -- data 2>/dev/null || mkdir -p data
+
+      - name: 下載股價＋回測
+        run: |
+          if [ "${{ github.event.schedule }}" = "10 6 * * 1-5" ]; then
+            python build_data.py 台股
+          elif [ "${{ github.event.schedule }}" = "40 21 * * 1-5" ]; then
+            python build_data.py 美股
+          else
+            python build_data.py
+          fi
+
+      - name: 存到 data 分支（只留最新一份，不會越存越大）
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp -r data /tmp/newdata
+          git checkout --orphan data-new
+          git rm -rf --cached . > /dev/null
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -r /tmp/newdata ./data
+          git add data
+          git commit -m "更新資料 $(date -u +%F_%H%M)"
+          git push -f origin data-new:data
