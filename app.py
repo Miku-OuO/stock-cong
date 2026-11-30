@@ -3,41 +3,98 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 import streamlit as st
 
 import core
 import strategies as S
 
-st.set_page_config(page_title="股市蔥蔥蔥", page_icon="🌱", layout="wide")
+st.set_page_config(page_title="股市蔥蔥蔥", page_icon="🌱", layout="centered")
+
+# ======================= 外觀 =======================
 st.markdown("""<style>
-.block-container{padding-top:1.2rem;max-width:1150px}
-.card{border:1px solid #e3eadf;border-radius:14px;padding:14px 16px;margin:6px 0 10px;background:#fbfdf9}
-.tag{display:inline-block;background:#e8f5e1;color:#2f6b1f;border-radius:20px;padding:2px 10px;font-size:.8rem;margin:2px 6px 2px 0}
-.tag.red{background:#fde8e8;color:#9b1c1c}
-.warn{background:#fff6e5;border-radius:10px;padding:10px 14px;font-size:.92rem;margin:8px 0}
-.stop{background:#fde8e8;border-radius:12px;padding:14px 16px;margin:8px 0}
-.go{background:#e8f5e1;border-radius:12px;padding:14px 16px;margin:8px 0}
-.wait{background:#eef2ff;border-radius:12px;padding:14px 16px;margin:8px 0}
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap');
+html, body, [class*="css"], .stMarkdown, button, input {font-family:'Noto Sans TC', sans-serif;}
+.stApp {background: linear-gradient(180deg,#eefbe7 0%,#fffaf0 45%,#fff5f8 100%);}
+.block-container {padding-top:1.4rem; max-width:860px;}
+header[data-testid="stHeader"] {background:transparent;}
+
+.hero {background:linear-gradient(135deg,#7ed957 0%,#43b97f 100%); color:white; border-radius:28px;
+       padding:22px 26px; box-shadow:0 10px 30px rgba(67,185,127,.25); position:relative; overflow:hidden;}
+.hero h1 {font-size:2.1rem; font-weight:900; margin:0; color:white; letter-spacing:1px;}
+.hero p {margin:.3rem 0 0; opacity:.95; font-size:1rem;}
+.hero .bubble {position:absolute; right:-10px; top:-18px; font-size:7rem; opacity:.22; transform:rotate(12deg);}
+.hero .chip {display:inline-block; background:rgba(255,255,255,.25); border-radius:99px; padding:3px 12px;
+             font-size:.8rem; margin-top:10px; margin-right:6px;}
+
+.sec {font-size:1.25rem; font-weight:900; margin:1.4rem 0 .5rem; color:#2d3b2a;}
+
+.grid {display:grid; grid-template-columns:1fr 1fr; gap:12px;}
+.play {background:white; border-radius:22px; padding:14px 14px 12px; box-shadow:0 4px 18px rgba(0,0,0,.06);
+       border:3px solid transparent;}
+@media (max-width:640px){ .play{padding:12px 10px 10px;} .play .emo{font-size:1.6rem!important;}
+  .play .nm{font-size:1rem!important;} .badge{font-size:.78rem!important; padding:3px 9px!important;}
+  .hero h1{font-size:1.7rem!important;} .hero .bubble{font-size:5rem!important;} }
+.play.on {border-color:#7ed957;}
+.play .emo {font-size:2rem; line-height:1;}
+.play .nm {font-weight:900; font-size:1.1rem; margin-top:6px; color:#2d3b2a;}
+.play .ds {font-size:.8rem; color:#7b857a; margin:2px 0 10px;}
+.badge {display:inline-block; border-radius:99px; padding:4px 12px; font-weight:700; font-size:.85rem;}
+.b-go {background:#dcf7cf; color:#2f7a12;} .b-rest {background:#fff1c9; color:#946400;}
+.b-no {background:#f1f1f1; color:#888;} .b-wait {background:#dde8ff; color:#2c4fb3;}
+.play .st {font-size:.78rem; color:#7b857a; margin-top:8px;}
+
+.pick {background:white; border-radius:22px; padding:18px 20px; margin:12px 0 4px;
+       box-shadow:0 4px 18px rgba(0,0,0,.06); border-left:8px solid #7ed957;}
+.pick.short {border-left-color:#ff8fab;}
+.pick h3 {margin:0; font-weight:900; color:#2d3b2a; font-size:1.35rem;}
+.pick .why {margin:.5rem 0; color:#4b5a48;}
+.pick .how {background:#f3fbef; border-radius:14px; padding:10px 14px; font-weight:700; color:#2f7a12;}
+.pick.short .how {background:#fff0f4; color:#b0284f;}
+.pick .mini {font-size:.82rem; color:#8a948a; margin-top:8px;}
+
+.empty {background:white; border-radius:22px; padding:28px; text-align:center; box-shadow:0 4px 18px rgba(0,0,0,.06);}
+.empty .big {font-size:3.2rem;} .empty b {font-size:1.15rem; color:#2d3b2a;}
+.empty p {color:#7b857a; margin:.4rem 0 0;}
+
+.score {display:flex; gap:10px; flex-wrap:wrap; margin:.4rem 0 .2rem;}
+.score div {background:white; border-radius:16px; padding:10px 14px; box-shadow:0 2px 10px rgba(0,0,0,.05); flex:1; min-width:110px;}
+.score small {color:#8a948a;} .score b {display:block; font-size:1.25rem; color:#2d3b2a;}
+
+.note {background:#fff7e0; border-radius:14px; padding:10px 14px; font-size:.88rem; color:#7a5a00; margin:8px 0;}
+.foot {text-align:center; color:#a0a8a0; font-size:.78rem; margin:2rem 0 1rem;}
+div[data-testid="stTabs"] button p {font-size:1rem; font-weight:700;}
+div[data-testid="stTabs"] button[aria-selected="true"] p {color:#2f9a5c;}
+div[data-baseweb="tab-highlight"] {background-color:#43b97f !important;}
+button[data-variant="segmented_control"] {background:white !important; border-radius:99px !important;}
+button[data-variant="segmented_control"][aria-checked="true"], button[data-testid="stBaseButton-segmented_controlActive"] {
+  background:#e3f7d9 !important; border-color:#7ed957 !important; color:#2f7a12 !important;}
+button[data-variant="segmented_control"][aria-checked="true"] *, button[data-testid="stBaseButton-segmented_controlActive"] * {
+  color:#2f7a12 !important;}
 </style>""", unsafe_allow_html=True)
 
+PLAY_INFO = {
+    "波段": ("📅", "抱 1～4 週", "碰到停損或停利就賣"),
+    "隔日沖": ("🌙", "只留一晚", "今天收盤買、明天賣"),
+    "當沖做多": ("⚡", "當天買賣", "先買後賣，不留倉"),
+    "當沖做空": ("🔻", "當天先賣後買", "賭它今天會跌"),
+}
+POOL_LABEL = {"熱門股": "🔥 熱門股", "一般股": "🌿 一般股"}
 THIN = 0.002
-PLAY_ICON = {"波段": "📅", "隔日沖": "🌙", "當沖做多": "⚡", "當沖做空": "🔻"}
 
 
-# ---------------- 資料 ----------------
-@st.cache_data(ttl=60 * 60 * 12, show_spinner="正在取得股票清單…")
+# ======================= 資料 =======================
+@st.cache_data(ttl=60 * 60 * 12, show_spinner="🌱 正在取得股票清單…")
 def load_universe(market):
     return core.get_universe(market)
 
 
-@st.cache_data(ttl=60 * 60 * 3, show_spinner="第一次打開要下載幾百支股票 5 年的股價，約 2～4 分鐘，請稍候…")
+@st.cache_data(ttl=60 * 60 * 3, show_spinner="🌱 第一次打開要下載幾百支股票的股價，大約 2～4 分鐘，先去倒杯水吧 🥤")
 def load_daily(market, tickers):
     d = core.load_daily(list(tickers) + [core.MARKETS[market]["bench"]])
     return d, d.pop(core.MARKETS[market]["bench"])
 
 
-@st.cache_data(ttl=60 * 60 * 6, show_spinner="正在下載熱門股過去兩年的每小時 K 線（當沖回測用）…")
+@st.cache_data(ttl=60 * 60 * 6, show_spinner="🌱 正在下載盤中資料…")
 def load_hourly(market, tickers):
     return core.load_hourly(tickers, core.MARKETS[market]["tz"])
 
@@ -47,7 +104,7 @@ def load_recent_hourly(market, tickers):
     return core.load_hourly(tickers, core.MARKETS[market]["tz"], period="5d")
 
 
-@st.cache_data(ttl=60 * 60 * 3, show_spinner="正在回測 4 種玩法 × 2 個股票池（約 1 分鐘）…")
+@st.cache_data(ttl=60 * 60 * 3, show_spinner="🌱 正在幫你試算各種玩法，快好了…")
 def research(_daily, _hourly, _bench, market, key, cst_key):
     return S.run_all(market, _daily, _hourly, _bench, dict(cst_key), _pools(market))
 
@@ -67,71 +124,72 @@ def mnews(market):
     return core.market_news(market)
 
 
-def pct(x, d=2):
-    return "—" if pd.isna(x) else f"{x*100:+.{d}f}%"
+def pct(x, d=1):
+    return "—" if x is None or pd.isna(x) else f"{x*100:+.{d}f}%"
 
 
-def kchart(df, code, days=120):
+def winr(x):
+    return "—" if x is None or pd.isna(x) else f"{x*100:.0f}%"
+
+
+def kchart(df, days=90, height=260):
     d = df.tail(days)
-    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.75, 0.25], vertical_spacing=0.03)
-    fig.add_trace(go.Candlestick(x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close,
-                                 increasing_line_color="#d64545", decreasing_line_color="#2e9e5b", name="K線"), 1, 1)
-    for n, col in ((5, "#f0a202"), (20, "#3b82f6"), (60, "#8b5cf6")):
-        fig.add_trace(go.Scatter(x=d.index, y=d[f"MA{n}"], name=f"{n}日線", line=dict(width=1.3, color=col)), 1, 1)
-    colors = ["#d64545" if c >= o else "#2e9e5b" for o, c in zip(d.Open, d.Close)]
-    fig.add_trace(go.Bar(x=d.index, y=d.Volume, marker_color=colors, showlegend=False, name="量"), 2, 1)
-    fig.update_layout(height=400, margin=dict(l=10, r=10, t=30, b=10), xaxis_rangeslider_visible=False,
-                      legend=dict(orientation="h", y=1.08), title=label(code))
+    fig = go.Figure(go.Candlestick(x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close,
+                                   increasing_line_color="#ff6b81", decreasing_line_color="#3cc47c",
+                                   increasing_fillcolor="#ff8fa0", decreasing_fillcolor="#6ad79a", name="K線"))
+    fig.add_trace(go.Scatter(x=d.index, y=d.MA20, name="月線", line=dict(width=2, color="#f7b500")))
+    fig.update_layout(height=height, margin=dict(l=0, r=0, t=6, b=0), xaxis_rangeslider_visible=False,
+                      showlegend=False, plot_bgcolor="white", paper_bgcolor="rgba(0,0,0,0)",
+                      xaxis=dict(showgrid=False), yaxis=dict(gridcolor="#f0f0f0"))
     fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
     return fig
 
 
-def show_news(items, n=8):
+def show_news(items, n=6):
     if not items:
-        st.caption("最近 7 天找不到相關新聞。")
+        st.caption("最近一週沒有相關新聞。")
         return
     for it in items[:n]:
         flag = "🇹🇼" if it["lang"] == "zh" else "🌎"
         when = it["date"].strftime("%m/%d") if it["date"] else ""
-        st.markdown(f"{flag} [{it['title']}]({it['link']})  \n<small>{it['source']} · {when}</small>",
+        st.markdown(f"{flag} [{it['title']}]({it['link']}) <small style='color:#999'>· {when}</small>",
                     unsafe_allow_html=True)
 
 
-# ---------------- 開始 ----------------
-st.title("🌱 股市蔥蔥蔥")
-market = st.radio("市場", list(core.MARKETS), horizontal=True, label_visibility="collapsed",
-                  format_func=lambda m: f"{core.MARKETS[m]['flag']} {m}")
+# ======================= 上方 =======================
+top_l, top_r = st.columns([4, 1])
+with top_l:
+    market = st.segmented_control("市場", list(core.MARKETS), default="台股", label_visibility="collapsed",
+                                  format_func=lambda m: f"{core.MARKETS[m]['flag']} {m}") or "台股"
 cfg = core.MARKETS[market]
-with st.expander("⚙️ 設定：手續費（短線賺賠差很多）"):
-    if market == "台股":
-        fee_label = st.radio("台股券商手續費打幾折", ["不打折", "6 折", "5 折", "2.8 折", "2 折"], index=3, horizontal=True)
-        tw_disc = {"不打折": 1.0, "6 折": 0.6, "5 折": 0.5, "2.8 折": 0.28, "2 折": 0.2}[fee_label]
-        cst = S.costs_for("台股", tw_disc=tw_disc)
-        st.caption("另外會扣證交稅：一般 0.3%、當沖 0.15%。沒算每筆最低 20 元。")
-    else:
-        fee_pct = st.select_slider("複委託手續費（買、賣各收一次）", [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5], value=0.2,
-                                   format_func=lambda x: f"{x}%")
-        fee_label = f"複委託 {fee_pct}%"
-        cst = S.costs_for("美股", us_fee=fee_pct / 100)
-        st.caption("美股沒有證交稅。很多複委託有每筆最低收費（例如 15～39 美元），小額交易實際成本會高很多。")
+with top_r:
+    with st.popover("⚙️ 手續費", use_container_width=True):
+        if market == "台股":
+            fee_label = st.radio("券商手續費打幾折？", ["不打折", "6 折", "5 折", "2.8 折", "2 折"], index=3)
+            cst = S.costs_for("台股", tw_disc={"不打折": 1.0, "6 折": 0.6, "5 折": 0.5, "2.8 折": 0.28, "2 折": 0.2}[fee_label])
+            fee_label = f"手續費 {fee_label}"
+            st.caption("另外會扣證交稅（一般 0.3%、當沖 0.15%）。")
+        else:
+            fee_pct = st.select_slider("複委託手續費（買賣各一次）", [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5], value=0.2,
+                                       format_func=lambda x: f"{x}%")
+            fee_label = f"複委託 {fee_pct}%"
+            cst = S.costs_for("美股", us_fee=fee_pct / 100)
+            st.caption("美股沒有證交稅。很多複委託有每筆最低收費。")
 
 try:
     uni = load_universe(market)
-    tickers = tuple(uni.ticker)
-    daily, bench = load_daily(market, tickers)
+    daily, bench = load_daily(market, tuple(uni.ticker))
     hot = tuple(uni.ticker[: cfg["n_hourly"]])
     hourly = load_hourly(market, hot)
 except Exception as e:
-    st.error(f"抓資料失敗：{e}。請稍後重新整理。")
+    st.error(f"😵 抓資料失敗：{e}。等一下再重新整理看看。")
     st.stop()
 try:
     recent = load_recent_hourly(market, hot)
 except Exception:
     recent = {}
 
-NAMES = dict(zip(uni.ticker, uni.name))
-CODES = dict(zip(uni.ticker, uni.code))
-POOL_OF = dict(zip(uni.ticker, uni.pool))
+NAMES, CODES = dict(zip(uni.ticker, uni.name)), dict(zip(uni.ticker, uni.code))
 
 
 def label(t):
@@ -145,8 +203,14 @@ mins = now.hour * 60 + now.minute
 open_min, close_min = (9 * 60, 13 * 60 + 30) if market == "台股" else (9 * 60 + 30, 16 * 60)
 intraday_open = last_day == today and open_min <= mins < close_min
 R = research(daily, hourly, bench, market, str(last_day.date()), tuple(sorted(cst.items())))
-T, champs = R["table"], R["champs"]
+champs = R["champs"]
 pools = _pools(market)
+
+st.markdown(f"""<div class='hero'><div class='bubble'>🌱</div>
+<h1>股市蔥蔥蔥</h1><p>每天幫你挑股票，賺多少、賠多少都老實說 🧅</p>
+<span class='chip'>{cfg['flag']} {market}</span><span class='chip'>📅 {last_day:%m/%d}</span>
+<span class='chip'>💰 {fee_label}</span>{"<span class='chip'>⏰ 盤中，收盤後才算數</span>" if intraday_open else ""}
+</div>""", unsafe_allow_html=True)
 
 
 def todays(play, pool):
@@ -156,196 +220,173 @@ def todays(play, pool):
     codes = [c for c in pools[pool] if c in daily]
     if play in ("波段", "隔日沖"):
         return ch, S.today_daily(daily, play, ch, codes, market), "daily"
-    picks, state = S.today_intraday(recent, daily, play, ch, [c for c in codes if c in hourly], today)
-    return ch, picks, state
+    return (ch, *S.today_intraday(recent, daily, play, ch, [c for c in codes if c in hourly], today))
 
 
-n_hot = int((uni.pool == "熱門股").sum())
-st.caption(f"{cfg['flag']} 資料更新到 {last_day:%Y/%m/%d}　·　{len(daily)} 支股票（成交金額前 {n_hot} 名＝熱門股，其餘＝一般股）"
-           f"　·　{fee_label}　·　研究工具，不是投資建議")
-if intraday_open:
-    st.markdown("<div class='warn'>⏰ 現在是盤中，今天的日 K 還沒收盤。波段和隔日沖的訊號要等收盤後才算數。</div>",
-                unsafe_allow_html=True)
-
-tab1, tab2, tab3, tab4 = st.tabs(["🌱 今日推薦", "🏆 成績單", "📈 查個股", "❓ 怎麼看"])
-
-# ---------------- 今日推薦 ----------------
-with tab1:
-    st.markdown("#### 每種玩法目前最好的方法")
-    ov, cache = [], {}
-    for play in S.PLAYS:
-        for pool in core.POOL_NAMES:
-            ch, picks, state = todays(play, pool)
-            cache[(play, pool)] = (ch, picks, state)
-            if ch is None:
-                if play.startswith("當沖"):
-                    ov.append({"玩法": f"{PLAY_ICON[play]} {play}", "股票池": pool, "方法": "（只有熱門股有盤中資料）",
-                               "勝率": None, "每筆平均": None, "最慘一筆": None, "今天": "—"})
-                continue
-            n_ok = sum(p["status"].startswith("✅") for p in picks)
-            if not ch["worth"]:
-                adv = "🛑 不建議"
-            elif state == "pre":
-                adv = f"⏳ 候選 {len(picks)} 支"
-            elif state == "pre_none":
-                adv = "⏳ 等開盤"
-            else:
-                adv = f"✅ {n_ok} 支" if n_ok else "😴 今天沒訊號"
-            ov.append({"玩法": f"{PLAY_ICON[play]} {play}", "股票池": pool, "方法": ch["策略"],
-                       "勝率": ch["驗證勝率"], "每筆平均": ch["驗證每筆"], "最慘一筆": ch["最慘一筆"], "今天": adv})
-    ovdf = pd.DataFrame(ov)
-    st.dataframe(ovdf.style.format({"勝率": lambda x: "—" if pd.isna(x) else f"{x*100:.0f}%", "每筆平均": pct, "最慘一筆": lambda x: pct(x, 1)}),
-                 hide_index=True, width="stretch")
-    st.caption("勝率、每筆平均、最慘一筆都是「驗證期」（沒拿來挑方法的那段時間）、扣完費用後的真實成績。")
-
-    c1, c2 = st.columns(2)
-    play = c1.radio("看哪一種玩法", S.PLAYS, horizontal=True, format_func=lambda p: f"{PLAY_ICON[p]} {p}")
-    pool = c2.radio("股票池", list(core.POOL_NAMES), horizontal=True)
-    ch, picks, state = cache[(play, pool)]
+def status(ch, picks, state):
+    """回傳 (徽章樣式, 徽章文字, 要顯示的股票)"""
     if ch is None:
-        st.warning("這個組合沒有資料（當沖只回測熱門股），請換一個。")
-
-    if ch is None:
-        ch = dict(策略="—", 說明="", 操作="", 驗證勝率=float("nan"), 驗證每筆=float("nan"), 平均賺=float("nan"),
-                  平均賠=float("nan"), 最慘一筆=float("nan"), 驗證筆數=0, 訓練每筆=float("nan"), worth=False, 停損=0)
-    st.markdown(
-        f"<div class='card'><b>{PLAY_ICON[play]} {play}｜{pool}｜{ch['策略']}</b><br>"
-        f"<small><b>條件：</b>{ch['說明']}<br><b>怎麼做：</b>{ch['操作']}</small><br>"
-        f"<span class='tag'>勝率 {'—' if pd.isna(ch['驗證勝率']) else format(ch['驗證勝率']*100, '.0f')}%</span>"
-        f"<span class='tag {'red' if not ch['驗證每筆'] > 0 else ''}'>每筆平均 {pct(ch['驗證每筆'])}</span>"
-        f"<span class='tag'>賺的時候 {pct(ch['平均賺'])}</span>"
-        f"<span class='tag red'>賠的時候 {pct(ch['平均賠'])}</span>"
-        f"<span class='tag red'>最慘一筆 {pct(ch['最慘一筆'],1)}</span>"
-        f"<span class='tag'>驗證期 {int(ch['驗證筆數'])} 筆</span></div>", unsafe_allow_html=True)
-
-    if play == "當沖做空" and market == "台股":
-        st.markdown("<div class='warn'>🔻 做空要先跟券商開通「現股當沖」資格。處置股不能當沖；"
-                    "如果股票之後一路拉到漲停，可能買不回來，賠的會比上面的「最慘一筆」更多。</div>",
-                    unsafe_allow_html=True)
-    if play == "當沖做空" and market == "美股":
-        st.markdown("<div class='warn'>🔻 <b>大部分台灣複委託不能放空美股</b>，要用美國券商的融資帳戶才行。"
-                    "美股沒有漲跌停，放空最大虧損理論上沒有上限。</div>", unsafe_allow_html=True)
-    if play.startswith("當沖") and market == "美股":
-        st.markdown("<div class='warn'>⚠️ 美國規定：用融資帳戶 5 個交易日內當沖 4 次以上，帳戶要有 2.5 萬美元以上。"
-                    "複委託能不能當沖、怎麼收費，請先問你的券商。</div>", unsafe_allow_html=True)
-
-    show = []
+        return "b-no", "沒有資料", []
     if not ch["worth"]:
-        st.markdown(f"<div class='stop'>🛑 <b>這種玩法不建議出手。</b>在「{fee_label}」的情況下，"
-                    f"{play}（{pool}）目前最好的方法，扣完費用還是賠錢。</div>", unsafe_allow_html=True)
-    elif state == "pre_none":
-        st.markdown("<div class='wait'>⏳ <b>還沒開盤。</b>這個方法要看今天開盤後的走勢才知道，10:00 後再打開看看。</div>",
+        return "b-no", "🛑 先不要", []
+    if state == "pre_none":
+        return "b-wait", "⏳ 等開盤", []
+    if state == "pre":
+        return "b-wait", f"⏳ 候選 {len(picks)} 支", picks
+    ok = [p for p in picks if p["status"].startswith("✅")]
+    return ("b-go", f"✅ 有 {len(ok)} 支", ok) if ok else ("b-rest", "😴 今天休息", [])
+
+
+tab1, tab2, tab3, tab4 = st.tabs(["🌱 今日推薦", "🔍 查個股", "🏆 成績單", "💡 小教室"])
+
+# ======================= 今日推薦 =======================
+with tab1:
+    pool = st.segmented_control("股票池", list(core.POOL_NAMES), default="熱門股", label_visibility="collapsed",
+                                format_func=lambda p: POOL_LABEL[p], key="pool") or "熱門股"
+    info = {p: (lambda ch, pk, stt: (ch, *status(ch, pk, stt)))(*todays(p, pool)) for p in S.PLAYS}
+
+    st.markdown("<div class='sec'>今天怎麼玩？</div>", unsafe_allow_html=True)
+    default_play = next((p for p in S.PLAYS if info[p][1] == "b-go"), "波段")
+    play = st.session_state.get("play_pick") or default_play
+    cards = []
+    for p in S.PLAYS:
+        ch, cls, txt, _ = info[p]
+        emo, short, _ = PLAY_INFO[p]
+        stat = "" if ch is None else f"勝率 {winr(ch['驗證勝率'])}<br>平均每次 {pct(ch['驗證每筆'])}"
+        cards.append(f"<div class='play {'on' if p == play else ''}'><div class='emo'>{emo}</div>"
+                     f"<div class='nm'>{p}</div><div class='ds'>{short}</div>"
+                     f"<span class='badge {cls}'>{txt}</span><div class='st'>{stat}</div></div>")
+    st.markdown("<div class='grid'>" + "".join(cards) + "</div>", unsafe_allow_html=True)
+    st.write("")
+    play = st.segmented_control("👇 點一種玩法看今天的股票", S.PLAYS, default=default_play, key="play_pick",
+                                format_func=lambda p: f"{PLAY_INFO[p][0]} {p}") or default_play
+
+    ch, cls, txt, show = info[play]
+    if ch is not None:
+        st.markdown(f"<div class='sec'>{PLAY_INFO[play][0]} {play}：{ch['策略']}</div>", unsafe_allow_html=True)
+        st.markdown(f"""<div class='score'>
+<div><small>勝率</small><b>{winr(ch['驗證勝率'])}</b></div>
+<div><small>平均每次</small><b>{pct(ch['驗證每筆'], 2)}</b></div>
+<div><small>最慘一次</small><b>{pct(ch['最慘一筆'])}</b></div></div>""", unsafe_allow_html=True)
+        st.caption(f"規則：{ch['說明']}。以上是扣完費用、而且沒拿來挑方法的那段時間的真實成績。")
+
+    if play == "當沖做空":
+        st.markdown("<div class='note'>🔻 放空要先開通當沖資格；"
+                    + ("股票拉到漲停可能買不回來。" if market == "台股" else "多數台灣複委託不能放空美股。") + "</div>",
                     unsafe_allow_html=True)
-    elif state == "pre":
-        st.markdown(f"<div class='wait'>⏳ <b>盤前候選 {len(picks)} 支</b>：這些股票昨天已經符合前提，"
-                    f"9:00 開盤時再看是否符合「{ch['說明']}」。</div>", unsafe_allow_html=True)
-        show = picks
+    elif play == "當沖做多" and market == "美股":
+        st.markdown("<div class='note'>⚠️ 美國規定融資帳戶常當沖要有 2.5 萬美元以上，複委託規則請問券商。</div>",
+                    unsafe_allow_html=True)
+
+    if cls == "b-no":
+        st.markdown(f"<div class='empty'><div class='big'>🙅</div><b>這種玩法目前不划算</b>"
+                    f"<p>在「{fee_label}」之下，扣完費用還是賠錢，先不要碰比較好。</p></div>", unsafe_allow_html=True)
+    elif cls == "b-rest":
+        st.markdown("<div class='empty'><div class='big'>😴</div><b>今天沒有適合的股票</b>"
+                    "<p>沒訊號就休息，休息也是一種操作 🧋</p></div>", unsafe_allow_html=True)
+    elif txt == "⏳ 等開盤":
+        st.markdown("<div class='empty'><div class='big'>⏳</div><b>還沒開盤</b>"
+                    "<p>這個方法要看開盤後第一個小時，開盤一小時後再來看看。</p></div>", unsafe_allow_html=True)
     else:
-        ok = [p for p in picks if p["status"].startswith("✅")]
-        if not ok:
-            st.markdown("<div class='stop'>😴 <b>今天沒有訊號，不出手。</b></div>", unsafe_allow_html=True)
-        else:
-            thin = "（優勢很薄：價格差一檔就可能吃掉，請小量）" if min(ch["訓練每筆"], ch["驗證每筆"]) < THIN else ""
-            st.markdown(f"<div class='go'>✅ <b>今天有 {len(ok)} 支符合條件</b>{thin}</div>", unsafe_allow_html=True)
-            if play.startswith("當沖") and not intraday_open and last_day == today:
-                st.caption("ℹ️ 今天已經收盤，這是今天盤中的結果，只供參考；明天開盤後會重新判斷。")
-            if play.startswith("當沖") and now.hour < 10 and state == "open":
-                st.caption("⚠️ 還不到 10:00，第一個小時還沒走完，結果可能變動。")
-        show = ok if state != "pre" else picks
+        if cls == "b-wait":
+            st.markdown("<div class='note'>⏳ 這些是盤前候選，開盤時再看是否符合條件。</div>", unsafe_allow_html=True)
+        elif play.startswith("當沖") and not intraday_open and last_day == today:
+            st.markdown("<div class='note'>ℹ️ 今天已經收盤，這是今天盤中的結果，只給你參考。</div>", unsafe_allow_html=True)
+        if ch is not None and min(ch["訓練每筆"], ch["驗證每筆"]) < THIN:
+            st.markdown("<div class='note'>🤏 這個方法賺得很薄，價格差一點就沒了，請小量。</div>", unsafe_allow_html=True)
+        is_short = play == "當沖做空"
+        for p in show[:S.TOP_N]:
+            t = p["code"]
+            df = daily[t]
+            r = df.iloc[-1]
+            stop = f"　跌破 {r.Close * (1 - ch['停損']):.2f} 就停損" if play == "波段" else ""
+            st.markdown(f"""<div class='pick {"short" if is_short else ""}'>
+<h3>{"🔻" if is_short else "🟢"} {label(t)}</h3>
+<div class='why'>💡 {ch['說明']}</div>
+<div class='how'>👉 {ch['操作']}{stop}</div>
+<div class='mini'>收盤 {r.Close:.2f}（{pct(r.Ret1)}）· 成交量是平常的 {r.VolRatio:.1f} 倍 · 每支最多放 20% 資金</div>
+</div>""", unsafe_allow_html=True)
+            st.plotly_chart(kchart(df), width="stretch", key=f"k_{play}_{t}", config={"displayModeBar": False})
+            with st.expander("📰 相關新聞"):
+                show_news(news(market, CODES.get(t, t), NAMES.get(t, "")))
 
-    for p in show[:S.TOP_N]:
-        code = p["code"]
-        df = daily[code]
-        with st.container(border=True):
-            a, b = st.columns([3, 2])
-            with a:
-                st.subheader(label(code))
-                st.markdown(f"<span class='tag'>{p['status']}</span><span class='tag'>{POOL_OF.get(code, '')}</span>",
-                            unsafe_allow_html=True)
-                st.markdown(f"**為什麼被選中：** {ch['說明']}。")
-                if "gap" in p and pd.notna(p.get("gap")):
-                    st.markdown(f"**今天盤中：** 開盤 {pct(p['gap'],1)}，第一個小時 {pct(p['h1'],1)}（相對昨收）")
-                st.markdown("**最近一天的狀況：** " + "、".join(core.reasons(df)))
-                st.markdown(f"**怎麼做：** {ch['操作']}。每支不超過資金的 {100 // S.TOP_N}%。")
-                if play == "波段":
-                    st.markdown(f"**停損價約：** {df.Close.iloc[-1] * (1 - ch['停損']):.2f}（以今天收盤估算，實際以明天買進價計算）")
-            with b:
-                st.markdown("**相關新聞（中＋英）**")
-                show_news(news(market, CODES.get(code, code), NAMES.get(code, "")), 6)
-            st.plotly_chart(kchart(df, code), width="stretch", key=f"k_{play}_{pool}_{code}")
+    with st.expander(f"📰 今天的{market}市場新聞"):
+        show_news(mnews(market), 12)
 
-    st.markdown("### 📰 今日市場新聞")
-    show_news(mnews(market), 15)
-
-# ---------------- 成績單 ----------------
+# ======================= 查個股 =======================
 with tab2:
-    play2 = st.radio("玩法", S.PLAYS, horizontal=True, key="p2", format_func=lambda p: f"{PLAY_ICON[p]} {p}")
+    opts = [t for t in uni.ticker if t in daily]
+    t = st.selectbox("打代號或名字搜尋 🔍", opts, format_func=label)
+    df = daily[t]
+    r = df.iloc[-1]
+    st.markdown(f"""<div class='score'>
+<div><small>收盤</small><b>{r.Close:.2f}</b></div>
+<div><small>今天</small><b>{pct(r.Ret1)}</b></div>
+<div><small>近 20 天</small><b>{pct(r.Ret20)}</b></div></div>""", unsafe_allow_html=True)
+    days = st.segmented_control("期間", [60, 120, 250], default=120, label_visibility="collapsed",
+                                format_func=lambda x: {60: "3 個月", 120: "半年", 250: "1 年"}[x]) or 120
+    st.plotly_chart(kchart(df, days, 320), width="stretch", config={"displayModeBar": False})
+    S.LOCK["on"] = market == "台股"
+    fired = [f"📅 波段・{n}" for n in S.SWING if S.swing_signal(df, n)[0].iloc[-1]]
+    fired += [f"🌙 隔日沖・{n}" for n in S.OVERNIGHT if S.overnight_signal(df, n)[0].iloc[-1]]
+    st.markdown("**今天亮燈的訊號：** " + ("、".join(fired) if fired else "沒有 😶"))
+    st.caption("、".join(core.reasons(df)))
+    st.markdown("**📰 相關新聞**")
+    show_news(news(market, CODES.get(t, t), NAMES.get(t, "")))
+
+# ======================= 成績單 =======================
+with tab3:
+    play2 = st.segmented_control("玩法", S.PLAYS, default="波段", key="p2", label_visibility="collapsed",
+                                 format_func=lambda p: f"{PLAY_INFO[p][0]} {p}") or "波段"
     sp = R["splits"].get(play2)
-    st.markdown(f"**{S.PLAY_DESC[play2]}。** {sp:%Y/%m/%d} 以前的資料用來挑方法，之後完全沒碰過，用來驗證。"
-                f"已扣手續費（{fee_label}）" + ("和證交稅（一般 0.3%、當沖 0.15%），並排除收盤漲停鎖死、實際買不到的情況。" if market == "台股" else "。"))
-    sub = T[T["玩法"] == play2].copy()
-    sub["冠軍"] = sub["key"].isin([c["key"] for c in champs.values()]).map({True: "⭐", False: ""})
-    cols = ["冠軍", "股票池", "策略", "驗證勝率", "驗證每筆", "驗證筆數", "平均賺", "平均賠", "最慘一筆",
-            "驗證總報酬", "驗證最大回落", "訓練勝率", "訓練每筆"]
-    sub = sub[cols].sort_values(["股票池", "驗證每筆"], ascending=[True, False])
-    f2, f0 = (lambda x: pct(x, 2)), (lambda x: pct(x, 0))
-    st.dataframe(sub.style.format({"驗證勝率": lambda x: "—" if pd.isna(x) else f"{x*100:.0f}%",
-                                   "訓練勝率": lambda x: "—" if pd.isna(x) else f"{x*100:.0f}%",
-                                   "驗證每筆": f2, "訓練每筆": f2, "平均賺": f2, "平均賠": f2, "最慘一筆": f2,
-                                   "驗證總報酬": f0, "驗證最大回落": f0}),
-                 hide_index=True, width="stretch")
     fig = go.Figure()
-    for pool in core.POOL_NAMES:
-        ch = champs.get((play2, pool))
+    colors = {"熱門股": "#43b97f", "一般股": "#ff8fab"}
+    for pool_ in core.POOL_NAMES:
+        ch = champs.get((play2, pool_))
         if ch is not None and ch["key"] in R["curves"]:
             eq = R["curves"][ch["key"]]
-            fig.add_trace(go.Scatter(x=eq.index, y=eq / eq.iloc[0] * 100, name=f"{pool}：{ch['策略']}", line=dict(width=2.5)))
+            fig.add_trace(go.Scatter(x=eq.index, y=eq / eq.iloc[0] * 100, name=f"{POOL_LABEL[pool_]}・{ch['策略']}",
+                                     line=dict(width=3, color=colors[pool_])))
     be = R["bench_curve"]
-    be = be[be.index >= sp] / be[be.index >= sp].iloc[0] if len(be[be.index >= sp]) else be
-    fig.add_trace(go.Scatter(x=be.index, y=be * 100, name=f"買 {cfg['bench_name']} 放著", line=dict(width=2, dash="dot", color="#3b82f6")))
-    fig.update_layout(height=380, title="驗證期：投入 100 元會變成多少（每天最多 5 支、各 20% 資金）",
-                      margin=dict(l=10, r=10, t=40, b=10), legend=dict(orientation="h", y=-0.15))
-    st.plotly_chart(fig, width="stretch")
-    st.markdown("<div class='warn'>⚠️ ⭐ 是用<b>訓練期</b>成績選的，不是看驗證期挑最好看的。"
-                f"同一段時間「買 {cfg['bench_name']} 放著」是 {pct(R['bench']['total'],0)}；行情轉空時，所有做多方法的成績都可能變差很多。</div>",
-                unsafe_allow_html=True)
+    if sp is not None and len(be[be.index >= sp]):
+        be = be[be.index >= sp] / be[be.index >= sp].iloc[0]
+    fig.add_trace(go.Scatter(x=be.index, y=be * 100, name=f"買 {cfg['bench_name']} 放著",
+                             line=dict(width=2, dash="dot", color="#7aa7ff")))
+    fig.update_layout(height=320, title="投入 100 元會變成多少？", margin=dict(l=0, r=0, t=40, b=0),
+                      legend=dict(orientation="h", y=-0.2), plot_bgcolor="white", paper_bgcolor="rgba(0,0,0,0)")
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
 
-# ---------------- 查個股 ----------------
-with tab3:
-    opts = [t for t in uni.ticker if t in daily]
-    code = st.selectbox("選一支股票（可以打字搜尋）", opts, format_func=label)
-    df = daily[code]
-    days = st.radio("期間", [60, 120, 250, 500], index=1, horizontal=True,
-                    format_func=lambda x: {60: "3個月", 120: "半年", 250: "1年", 500: "2年"}[x])
-    st.plotly_chart(kchart(df, code, days), width="stretch")
-    st.markdown("**最近一天的狀況：** " + "、".join(core.reasons(df)))
-    S.LOCK["on"] = market == "台股"
-    fired = [f"波段：{n}" for n in S.SWING if S.swing_signal(df, n)[0].iloc[-1]]
-    fired += [f"隔日沖：{n}" for n in S.OVERNIGHT if S.overnight_signal(df, n)[0].iloc[-1]]
-    st.markdown("**今天出訊號的方法：** " + ("、".join(fired) if fired else "沒有"))
-    st.markdown("**相關新聞（中＋英）**")
-    show_news(news(market, CODES.get(code, code), NAMES.get(code, "")))
+    sub = R["table"][R["table"]["玩法"] == play2].copy()
+    sub["股票池"] = sub["股票池"].map(POOL_LABEL)
+    sub = sub.sort_values(["股票池", "驗證每筆"], ascending=[False, False])
+    view = pd.DataFrame({"股票池": sub["股票池"], "方法": sub["策略"], "勝率": sub["驗證勝率"].map(winr),
+                         "平均每次": sub["驗證每筆"].map(lambda x: pct(x, 2)), "最慘一次": sub["最慘一筆"].map(pct),
+                         "次數": sub["驗證筆數"].astype(int)})
+    st.dataframe(view, hide_index=True, width="stretch")
+    st.caption(f"{sp:%Y/%m/%d} 以前用來挑方法，之後的資料完全沒碰過、專門用來打分數。已扣{fee_label}"
+               + ("和證交稅，也排除了收盤漲停買不到的情況。" if market == "台股" else "。"))
 
-# ---------------- 怎麼看 ----------------
+# ======================= 小教室 =======================
 with tab4:
     st.markdown("""
-**四種玩法**
-- 📅 **波段**：買進後最多抱 20 個交易日，碰到停損或停利就賣。
-- 🌙 **隔日沖**：今天收盤前買（台股 13:25～13:30 收盤集合競價；美股台灣時間清晨 4:00／5:00 收盤前），明天開盤或收盤賣，只留倉一晚。
-- ⚡ **當沖做多**：同一天先買後賣，不留倉。
-- 🔻 **當沖做空**：同一天先賣後買，賭它當天會跌。要先跟券商開通現股當沖資格。
+#### 🎮 四種玩法
+- 📅 **波段**：買了之後抱 1～4 週，碰到停損或停利就賣。
+- 🌙 **隔日沖**：今天收盤前買，明天賣，只留一個晚上。
+- ⚡ **當沖做多**：同一天先買後賣。
+- 🔻 **當沖做空**：同一天先賣後買，賭它會跌（要開通當沖資格）。
 
-**勝率 vs. 每筆平均**：勝率是賺錢的次數比例；每筆平均是扣完費用後平均每次賺多少。**勝率高不代表會賺錢**，要兩個一起看，再看「最慘一筆」能不能承受。
+#### 🎯 勝率不等於會賺錢
+勝率是「賺錢的次數比例」。有些方法勝率很高，但賺的時候賺一點、賠的時候賠很多，最後還是虧。所以要看**平均每次**和**最慘一次**。
 
-**為什麼勝率都只有五成左右？** 股價本來就很難預測。號稱八、九成勝率的，通常是只挑好看的那段資料，或是把收盤漲停、根本買不到的股票也算進去。
+#### 🤔 為什麼勝率都只有五成左右？
+股價本來就很難猜。號稱八、九成勝率的，通常是只挑好看的那段，或是把漲停買不到的股票也算進去。
 
-**訓練期 / 驗證期**：前 60% 的時間用來挑方法和參數，後 40% 完全沒碰過，用來檢查是不是真的有效。App 上顯示的都是驗證期的成績。
+#### 🧪 成績怎麼算的？
+前 60% 的時間用來挑方法，後 40% 完全沒碰過，專門用來打分數，這樣才不會自己騙自己。
 
-**成本**：台股是手續費 0.1425% × 2（可打折）＋ 證交稅（一般 0.3%、當沖 0.15%）；美股用複委託，手續費買賣各收一次，沒有證交稅。持有時間越短，費用占的比例越大。
-
-**熱門股 / 一般股**：依最近一天的成交金額排名。台股取前 500 名（前 100 名是熱門股），美股取前 1000 名（前 200 名是熱門股）。當沖需要每小時 K 線，只回測最熱門的那一批。
-
-**K 線**：紅色是漲（收盤比開盤高），綠色是跌。**均線**：過去 N 天的平均價。**RSI**：0～100，超過 70 算過熱，低於 30 算跌深。
-
-**這個 App 不是投資建議。** 它只是把固定規則套在過去的資料上，過去的成績不保證未來。請只用賠得起的錢、小量操作。
+#### 📊 看 K 線
+紅色是漲、綠色是跌，黃線是月線（過去 20 天的平均價）。股價在月線上面，代表最近買的人大多是賺的。
 """)
+
+st.markdown("<div class='foot'>🌱 股市蔥蔥蔥只是研究工具，不是投資建議。過去的成績不保證未來，請用賠得起的錢、小量操作。</div>",
+            unsafe_allow_html=True)

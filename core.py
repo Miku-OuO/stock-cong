@@ -132,10 +132,23 @@ def load_daily(tickers, period="5y"):
     out = {}
     for t, df in _download(list(tickers), period=period).items():
         df = df[df["Volume"] > 0]
+        if t.endswith((".TW", ".TWO")):
+            df = _drop_bad_tw_history(df)
         if len(df) > 300:
             df.index = pd.to_datetime(df.index).tz_localize(None)
             out[t] = add_indicators(df).astype("float32")
     return out
+
+
+def _drop_bad_tw_history(df):
+    """台股一天最多漲跌 10%。出現超過 11% 的跳動，通常是減資、面額變更等資料沒調整好，
+    這天以前的資料不可靠，只保留之後的部分。（剛上市前幾天沒有漲跌幅限制，不算。）"""
+    pc = df["Close"].shift(1)
+    jump = ((df["Close"] / pc - 1).abs() > 0.11) | ((df["Open"] / pc - 1).abs() > 0.11)
+    jump.iloc[:6] = False
+    if jump.any():
+        df = df.loc[jump[jump].index[-1]:].iloc[1:]
+    return df
 
 
 def load_hourly(tickers, tz, period="730d"):
