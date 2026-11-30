@@ -39,12 +39,14 @@ def build(market):
         print(f"[{market}] 回測 {label} 完成，{time.time()-t1:.0f} 秒", flush=True)
 
     uni = uni[uni.ticker.isin(daily)].reset_index(drop=True)
+    pool_of = dict(zip(uni.ticker, uni.pool))
+    ratings = {label: S.rate_stocks(daily, pool_of, R, market) for label, R in research.items()}
     snap = dict(
         market=market, built_at=time.time(), last_day=bench.index[-1],
         uni=uni,
         daily={t: df.tail(core.TAIL_DAYS) for t, df in daily.items()},
         bench=bench.tail(core.TAIL_DAYS),
-        hot=hot, recent=recent, research=research,
+        hot=hot, recent=recent, research=research, ratings=ratings,
     )
     os.makedirs("data", exist_ok=True)
     path = f"data/{'tw' if market == '台股' else 'us'}.pkl.gz"

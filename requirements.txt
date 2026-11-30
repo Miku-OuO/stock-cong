@@ -1,6 +1,7 @@
-streamlit>=1.50
+streamlit>=1.67
 yfinance>=1.0
 plotly>=6.0
 pandas>=2.2
 numpy
 requests
+streamlit-js-eval>=0.1.7

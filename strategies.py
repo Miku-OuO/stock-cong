@@ -430,3 +430,64 @@ def today_intraday(hourly_recent, daily, play, champ, codes, today):
         if bool(rule["pre"](P).fillna(False).iloc[0]):
             out.append(dict(code=c, score=float(r.Ret1), status="⏳ 等開盤確認"))
     return sorted(out, key=lambda p: -p["score"]), "pre"
+
+
+# ======================= 推薦程度（搜尋、自選股用） =======================
+LEVELS = {
+    5: ("🌟 值得注意", "今天出現「這種玩法目前最好的方法」的訊號，而且這個方法回測扣完費用是賺的"),
+    4: ("👍 有訊號", "今天出現回測扣完費用有賺的訊號，但不是該玩法最好的方法"),
+    3: ("🙂 趨勢偏多", "今天沒有訊號；股價在月線、季線之上（只是描述趨勢，沒有回測，不算推薦）"),
+    2: ("😐 普通", "今天沒有訊號；趨勢不明顯（只是描述趨勢，沒有回測，不算推薦）"),
+    1: ("🥶 趨勢偏弱", "今天沒有訊號；股價在月線、季線之下（只是描述趨勢，沒有回測，不算推薦）"),
+}
+
+
+def rate_stocks(daily, pool_of, R, market, intraday_hits=None):
+    """每支股票給 1～5 級。intraday_hits：{(玩法, ticker): True}，今天當沖冠軍方法有出訊號的股票。"""
+    LOCK["on"] = market == "台股"
+    tbl = R["table"].set_index("key")
+    champs = R["champs"]
+    intraday_hits = intraday_hits or {}
+    out = {}
+    for t, df in daily.items():
+        pool = pool_of.get(t)
+        if pool is None or len(df) < 70:
+            continue
+        hits = []   # (等級, 玩法, 方法名稱, 表格那一列)
+        fired = [("波段", n, f"波段｜{pool}｜{n}") for n in SWING if swing_signal(df, n)[0].iloc[-1]]
+        for n in OVERNIGHT:
+            if overnight_signal(df, n)[0].iloc[-1]:
+                keys = [f"隔日沖｜{pool}｜{n}（{m}）" for m in ON_MODES]
+                keys = [k for k in keys if k in tbl.index]
+                if keys:
+                    best = max(keys, key=lambda k: (tbl.loc[k, "驗證每筆"] if pd.notna(tbl.loc[k, "驗證每筆"]) else -9))
+                    fired.append(("隔日沖", n, best))
+        for play in ("當沖做多",):
+            ch = champs.get((play, pool))
+            if ch is not None and intraday_hits.get((play, t)):
+                fired.append((play, ch["策略"], ch["key"]))
+        for play, n, key in fired:
+            if key not in tbl.index:
+                continue
+            row = tbl.loc[key]
+            ch = champs.get((play, pool))
+            good = (row["訓練筆數"] >= MIN_TRADES[play] and row["訓練每筆"] > 0 and row["驗證每筆"] > 0)
+            if ch is not None and ch["key"] == key and ch["worth"]:
+                hits.append((5, play, n, row))
+            elif good:
+                hits.append((4, play, n, row))
+        r = df.iloc[-1]
+        if hits:
+            level = max(h[0] for h in hits)
+        elif r.Close > r.MA20 > r.MA60:
+            level = 3
+        elif r.Close < r.MA20 < r.MA60:
+            level = 1
+        else:
+            level = 2
+        short = False
+        ch = champs.get(("當沖做空", pool))
+        if ch is not None and ch["worth"] and intraday_hits.get(("當沖做空", t)):
+            short = True
+        out[t] = dict(level=level, hits=sorted(hits, key=lambda h: -h[0]), short=short)
+    return out

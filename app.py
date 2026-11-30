@@ -7,7 +7,10 @@ import pickle
 import threading
 import time
 
+import json
+
 import requests
+from streamlit_js_eval import streamlit_js_eval
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -95,6 +98,24 @@ div[data-testid="stExpander"] summary {padding:.7rem 1rem;}
 div[data-testid="stExpander"] summary p {font-weight:700; color:#2f7a12; font-size:1rem;}
 div[data-testid="stExpander"] summary svg {color:#43b97f;}
 div[data-testid="stExpander"] a {color:#1f5fbf; text-decoration:none;}
+.lv {display:inline-flex; gap:4px; vertical-align:middle;}
+.lv i {width:22px; height:10px; border-radius:99px; background:#e6e9e4; display:inline-block;}
+.lv.l5 i.f {background:#2fbf71;} .lv.l4 i.f {background:#8fd86a;} .lv.l3 i.f {background:#f7c948;}
+.lv.l2 i.f {background:#c3c8c0;} .lv.l1 i.f {background:#8ab6ff;}
+.rate {background:white; border-radius:22px; padding:16px 18px; box-shadow:0 4px 18px rgba(0,0,0,.06); margin:8px 0;}
+.rate .big {font-size:1.3rem; font-weight:900; color:#2d3b2a; margin:6px 0 2px;}
+.rate .sm {font-size:.85rem; color:#7b857a;}
+.rate .hit {background:#f3fbef; border-radius:12px; padding:8px 12px; margin-top:8px; font-size:.9rem; color:#2f5d1c;}
+.rate .shorthit {background:#fff0f4; color:#b0284f;}
+.wrow {background:white; border-radius:18px; padding:12px 16px; box-shadow:0 2px 12px rgba(0,0,0,.05);}
+.wrow .n {font-weight:900; font-size:1.05rem; color:#2d3b2a;}
+.wrow .p {font-size:.85rem; color:#7b857a;}
+div[class*="st-key-wrow_"] div[data-testid="stHorizontalBlock"] {flex-wrap:nowrap !important; gap:8px !important; align-items:center;}
+div[class*="st-key-wrow_"] div[data-testid="stColumn"]:first-child {min-width:0 !important; flex:1 1 auto !important; width:auto !important;}
+div[class*="st-key-wrow_"] div[data-testid="stColumn"]:last-child {min-width:44px !important; flex:0 0 44px !important; width:44px !important;}
+div[class*="st-key-wrow_"] button {border-radius:99px !important; padding:0 !important; width:40px; height:40px; color:#c0485f;}
+div[class*="st-key-wrow_"] {gap:10px !important; margin-bottom:14px;}
+.up {color:#e0435c; font-weight:700;} .down {color:#2a9d5c; font-weight:700;}
 .note {background:#fff7e0; border-radius:14px; padding:10px 14px; font-size:.88rem; color:#7a5a00; margin:8px 0;}
 .foot {text-align:center; color:#a0a8a0; font-size:.78rem; margin:2rem 0 1rem;}
 div[data-testid="stTabs"] button p {font-size:1rem; font-weight:700; color:#5b6658;}
@@ -388,7 +409,69 @@ def status(ch, picks, state):
     return ("b-go", f"✅ 有 {len(ok)} 支", ok) if ok else ("b-rest", "😴 今天休息", [])
 
 
-tab1, tab2, tab3, tab4 = st.tabs(["🌱 今日推薦", "🔍 查個股", "🏆 成績單", "💡 小教室"])
+# ---------- 推薦程度 ----------
+def ratings_now():
+    memo = hub().setdefault("rate_memo", {})
+    key = (market, snap["built_at"], fee_key)
+    if key not in memo:
+        base = snap.get("ratings", {}).get(fee_key)
+        if base is None:
+            base = S.rate_stocks(daily, dict(zip(uni.ticker, uni.pool)), R, market)
+        memo[key] = base
+    rates = {t: dict(v) for t, v in memo[key].items()}
+    for play in ("當沖做多", "當沖做空"):        # 加上今天盤中的當沖訊號
+        for pool_ in core.POOL_NAMES:
+            ch, picks, state = todays(play, pool_)
+            if ch is None or not ch["worth"] or state != "open":
+                continue
+            for p in picks:
+                if p["status"].startswith("✅") and p["code"] in rates:
+                    if play == "當沖做空":
+                        rates[p["code"]]["short"] = True
+                    else:
+                        rates[p["code"]]["level"] = 5
+                        rates[p["code"]]["hits"] = [(5, play, ch["策略"], ch)] + list(rates[p["code"]]["hits"])
+    return rates
+
+
+def level_bar(lv):
+    return f"<span class='lv l{lv}'>" + "".join(f"<i class='{'f' if i < lv else ''}'></i>" for i in range(5)) + "</span>"
+
+
+def rate_card(t, rt):
+    lv = rt["level"]
+    name, desc = S.LEVELS[lv]
+    html = f"<div class='rate'><div class='sm'>推薦程度</div>{level_bar(lv)}<div class='big'>{name}</div><div class='sm'>{desc}</div>"
+    for _, play, n, row in rt["hits"][:3]:
+        html += (f"<div class='hit'>{PLAY_INFO[play][0]} <b>{play}・{n}</b><br>👉 {row['操作']}<br>"
+                 f"<small>這個方法過去：勝率 {winr(row['驗證勝率'])}、平均每次 {pct(row['驗證每筆'], 2)}、最慘一次 {pct(row['最慘一筆'])}</small></div>")
+    if rt.get("short"):
+        html += "<div class='hit shorthit'>🔻 今天盤中也出現「當沖做空」的訊號（這是賭它會跌，不是買進）</div>"
+    return html + "</div>"
+
+
+# ---------- 自選股（存在使用者自己的瀏覽器裡） ----------
+WKEY = "cong_watch_v1"
+watch = st.session_state.get("watch")
+
+
+def toggle_watch(t):
+    w = list(st.session_state.get("watch") or [])
+    w.remove(t) if t in w else w.insert(0, t)
+    st.session_state["watch"] = w
+    st.session_state["watch_save"] = st.session_state.get("watch_save", 0) + 1
+
+
+
+
+def price_line(df):
+    r = df.iloc[-1]
+    cls = "up" if r.Ret1 >= 0 else "down"
+    return f"{r.Close:.2f} <span class='{cls}'>{'▲' if r.Ret1 >= 0 else '▼'} {abs(r.Ret1)*100:.2f}%</span>"
+
+
+tab1, tab2, tab3, tab4, tab5 = st.tabs(["🌱 今日推薦", "🔍 搜尋", "⭐ 自選", "🏆 成績單", "💡 小教室"],
+                                        key="main_tab", on_change="rerun")
 
 # ======================= 今日推薦 =======================
 with tab1:
@@ -471,29 +554,65 @@ with tab1:
     with st.expander(f"📰 今天的{market}市場新聞"):
         show_news(mnews(market), 12)
 
-# ======================= 查個股 =======================
+# ======================= 搜尋 =======================
 with tab2:
     opts = [t for t in uni.ticker if t in daily]
-    t = st.selectbox("打代號或名字搜尋 🔍", opts, format_func=label)
-    df = daily[t]
-    r = df.iloc[-1]
-    st.markdown(f"""<div class='score'>
-<div><small>收盤</small><b>{r.Close:.2f}</b></div>
-<div><small>今天</small><b>{pct(r.Ret1)}</b></div>
-<div><small>近 20 天</small><b>{pct(r.Ret20)}</b></div></div>""", unsafe_allow_html=True)
-    days = st.segmented_control("期間", [60, 120, 250], default=120, label_visibility="collapsed",
-                                format_func=lambda x: {60: "3 個月", 120: "半年", 250: "1 年"}[x]) or 120
-    st.plotly_chart(kchart(df, days, 320), width="stretch", config=PLOT_CFG)
-    S.LOCK["on"] = market == "台股"
-    fired = [f"📅 波段・{n}" for n in S.SWING if S.swing_signal(df, n)[0].iloc[-1]]
-    fired += [f"🌙 隔日沖・{n}" for n in S.OVERNIGHT if S.overnight_signal(df, n)[0].iloc[-1]]
-    st.markdown("**今天亮燈的訊號：** " + ("、".join(fired) if fired else "沒有 😶"))
-    st.caption("、".join(core.reasons(df)))
-    st.markdown("**📰 相關新聞**")
-    show_news(news(market, CODES.get(t, t), NAMES.get(t, "")))
+    t = st.selectbox("搜尋股票", opts, index=None, format_func=label, label_visibility="collapsed",
+                     placeholder="🔍 打代號或名字，例如 2330、台積電" if market == "台股" else "🔍 打代號或名字，例如 NVDA、Apple")
+    if t is None:
+        st.markdown(f"<div class='empty'><div class='big'>🔍</div><b>想看哪一支？</b>"
+                    f"<p>可以搜尋{market}成交金額前 {len(opts)} 名的股票</p></div>", unsafe_allow_html=True)
+    else:
+        df = daily[t]
+        rates = ratings_now()
+        c1, c2 = st.columns([3, 2])
+        c1.markdown(f"<div class='sec' style='margin-top:.6rem'>{label(t)}</div><div>{price_line(df)}</div>",
+                    unsafe_allow_html=True)
+        inw = t in (watch or [])
+        c2.button("✅ 已在自選（點一下移除）" if inw else "⭐ 加入自選", key=f"w_{t}", on_click=toggle_watch, args=(t,),
+                  width="stretch", type="secondary" if inw else "primary", disabled=watch is None)
+        if t in rates:
+            st.markdown(rate_card(t, rates[t]), unsafe_allow_html=True)
+        days = st.segmented_control("期間", [60, 120, 250], default=120, label_visibility="collapsed",
+                                    format_func=lambda x: {60: "3 個月", 120: "半年", 250: "1 年"}[x], key="sd") or 120
+        st.plotly_chart(kchart(df, days, 300), width="stretch", config=PLOT_CFG, key="search_chart")
+        st.caption("、".join(core.reasons(df)))
+        with st.expander("📰 相關新聞"):
+            show_news(news(market, CODES.get(t, t), NAMES.get(t, "")))
+
+# ======================= 自選 =======================
+with tab3:
+    if watch is None:
+        st.caption("讀取自選股中…")
+    else:
+        mine = [t for t in watch if t in daily]
+        other = [t for t in watch if t not in daily]
+        if not mine:
+            st.markdown(f"<div class='empty'><div class='big'>⭐</div><b>還沒有{market}自選股</b>"
+                        f"<p>到「🔍 搜尋」找到股票後，按「⭐ 加入自選」就會出現在這裡</p></div>", unsafe_allow_html=True)
+        else:
+            rates = ratings_now()
+            mine.sort(key=lambda t: -rates.get(t, {"level": 0})["level"])
+            st.markdown(f"<div class='sec'>我的{market}自選（{len(mine)} 支）</div>", unsafe_allow_html=True)
+            st.caption("依推薦程度排序。4～5 級是回測過的訊號；1～3 級只是看趨勢。")
+            for t in mine:
+                rt = rates.get(t, dict(level=2, hits=[], short=False))
+                lv = rt["level"]
+                with st.container(key=f"wrow_{t.replace('.', '_')}"):
+                    a, b = st.columns([5, 1], vertical_alignment="center")
+                    a.markdown(f"<div class='wrow'><div class='n'>{label(t)}</div>"
+                               f"<div class='p'>{price_line(daily[t])}</div>"
+                               f"<div style='margin-top:6px'>{level_bar(lv)} <b style='font-size:.9rem'>{S.LEVELS[lv][0]}</b>"
+                               f"{' 🔻' if rt.get('short') else ''}</div></div>", unsafe_allow_html=True)
+                    b.button("✖", key=f"rm_{t}", on_click=toggle_watch, args=(t,), help="從自選移除")
+                    if rt["hits"] or rt.get("short"):
+                        with st.expander("👉 看今天怎麼做"):
+                            st.markdown(rate_card(t, rt), unsafe_allow_html=True)
+        if other:
+            st.caption(f"另外還有 {len(other)} 支{'美股' if market == '台股' else '台股'}自選，切換市場就看得到。")
 
 # ======================= 成績單 =======================
-with tab3:
+with tab4:
     play2 = st.segmented_control("玩法", S.PLAYS, default="波段", key="p2", label_visibility="collapsed",
                                  format_func=lambda p: f"{PLAY_INFO[p][0]} {p}") or "波段"
     sp = R["splits"].get(play2)
@@ -527,7 +646,7 @@ with tab3:
                + ("和證交稅，也排除了收盤漲停買不到的情況。" if market == "台股" else "。"))
 
 # ======================= 小教室 =======================
-with tab4:
+with tab5:
     st.markdown("""
 #### 🎮 四種玩法
 - 📅 **波段**：買了之後抱 1～4 週，碰到停損或停利就賣。
@@ -544,9 +663,27 @@ with tab4:
 #### 🧪 成績怎麼算的？
 前 60% 的時間用來挑方法，後 40% 完全沒碰過，專門用來打分數，這樣才不會自己騙自己。
 
+#### 🌟 推薦程度怎麼看？
+- **5 級 🌟 值得注意**：今天出現某種玩法「目前最好的方法」的訊號，而且回測扣完費用有賺。
+- **4 級 👍 有訊號**：出現其他回測有賺的訊號。
+- **1～3 級**：今天沒有訊號，只是描述股價在均線上面或下面，**沒有回測，不算推薦**。
+
 #### 📊 看 K 線
 紅色是漲、綠色是跌，黃線是月線（過去 20 天的平均價）。股價在月線上面，代表最近買的人大多是賺的。
 """)
 
 st.markdown("<div class='foot'>🌱 股市蔥蔥蔥只是研究工具，不是投資建議。過去的成績不保證未來，請用賠得起的錢、小量操作。</div>",
             unsafe_allow_html=True)
+
+# 讀寫自選股的隱形元件放在最下面：放在分頁上面的話，畫面重排會讓分頁跳回第一頁
+if "watch" not in st.session_state:
+    raw = streamlit_js_eval(js_expressions=f"localStorage.getItem('{WKEY}') || '[]'", key="wl_load")
+    if raw is not None:
+        try:
+            st.session_state["watch"] = [x for x in json.loads(raw) if isinstance(x, str)]
+        except Exception:
+            st.session_state["watch"] = []
+        st.rerun()
+elif st.session_state.get("watch_save"):
+    streamlit_js_eval(js_expressions=f"localStorage.setItem('{WKEY}', {json.dumps(json.dumps(watch or []))})",
+                      key=f"wl_save_{st.session_state['watch_save']}")
