@@ -1,0 +1,432 @@
+"""股市蔥蔥蔥 — 四種玩法的策略、回測、今日訊號
+
+玩法：波段（最多抱 20 天）、隔日沖、當沖做多、當沖做空。
+每種玩法 × 每個股票池：前 60% 時間（訓練期）挑冠軍，後 40%（驗證期）完全沒碰過，用來驗證。
+"""
+import itertools
+
+import numpy as np
+import pandas as pd
+
+
+FEE = 0.001425
+TAX = {"normal": 0.003, "daytrade": 0.0015}
+LOCK = {"on": True}   # 台股才有漲跌停；美股設成 False
+TOP_N = 5
+PLAYS = ["波段", "隔日沖", "當沖做多", "當沖做空"]
+PLAY_DESC = {"波段": "買進後最多抱 20 個交易日，碰到停損/停利就賣",
+             "隔日沖": "今天收盤買，明天賣，只留一個晚上",
+             "當沖做多": "同一天先買後賣，不留倉",
+             "當沖做空": "同一天先賣後買（要有當沖資格），賭它當天會跌"}
+MIN_TRADES = {"波段": 30, "隔日沖": 100, "當沖做多": 40, "當沖做空": 40}
+
+
+def costs_for(market, tw_disc=1.0, us_fee=0.002):
+    """回傳一般買賣與當沖的來回總成本。"""
+    if market == "台股":
+        return {"normal": FEE * tw_disc * 2 + TAX["normal"], "daytrade": FEE * tw_disc * 2 + TAX["daytrade"]}
+    return {"normal": us_fee * 2, "daytrade": us_fee * 2}   # 美股沒有證交稅；複委託手續費買賣各收一次
+
+
+def _stats(r):
+    r = np.asarray(r, dtype=float)
+    r = r[~np.isnan(r)]
+    if len(r) == 0:
+        return dict(n=0, win=np.nan, avg=np.nan, avg_win=np.nan, avg_loss=np.nan, worst=np.nan)
+    w, lo = r[r > 0], r[r <= 0]
+    return dict(n=len(r), win=(r > 0).mean(), avg=r.mean(), avg_win=w.mean() if len(w) else 0.0,
+                avg_loss=lo.mean() if len(lo) else 0.0, worst=r.min())
+
+
+def curve_stats(eq):
+    if eq is None or len(eq) < 2:
+        return dict(total=np.nan, cagr=np.nan, mdd=np.nan)
+    years = (eq.index[-1] - eq.index[0]).days / 365.25
+    total = eq.iloc[-1] / eq.iloc[0] - 1
+    return dict(total=total, cagr=(1 + total) ** (1 / years) - 1 if years > 0 else np.nan,
+                mdd=(eq / eq.cummax() - 1).min())
+
+
+def _daily_curve(events, dates):
+    """每天挑分數最高的 5 筆，各用 20% 資金；不足 5 筆的部分放現金。"""
+    by_day = {}
+    for d, sc, r in events:
+        by_day.setdefault(d, []).append((sc, r))
+    eq, v = [], 1.0
+    for d in dates:
+        picks = sorted(by_day.get(d, []), key=lambda x: -x[0])[:TOP_N]
+        v *= 1 + sum(r for _, r in picks) / TOP_N
+        eq.append(v)
+    return pd.Series(eq, index=dates)
+
+
+def _row(play, pool, sname, desc, how, tr, te, cs, **extra):
+    return dict(玩法=play, 股票池=pool, 策略=sname, 說明=desc, 操作=how,
+                訓練筆數=tr["n"], 訓練勝率=tr["win"], 訓練每筆=tr["avg"],
+                驗證筆數=te["n"], 驗證勝率=te["win"], 驗證每筆=te["avg"],
+                平均賺=te["avg_win"], 平均賠=te["avg_loss"], 最慘一筆=te["worst"],
+                驗證總報酬=cs["total"], 驗證最大回落=cs["mdd"], key=f"{play}｜{pool}｜{sname}", **extra)
+
+
+def _locked(df):  # 收盤漲停鎖死，實際買不到（只有台股）
+    if not LOCK["on"]:
+        return pd.Series(False, index=df.index)
+    return (df["Ret1"] > 0.094) & (df["Close"] >= df["High"])
+
+
+def _closepos(df):
+    rng = (df["High"] - df["Low"]).replace(0, np.nan)
+    return (df["Close"] - df["Low"]) / rng
+
+
+# ======================= 波段 =======================
+SWING = {
+    "均線轉強": (lambda df: (df.Close > df.MA20) & (df.Close.shift(1) <= df.MA20.shift(1)) & (df.MA20 > df.MA60)
+                 & (df.MA20 > df.MA20.shift(5)), lambda df: df.VolRatio,
+                 "股價從月線下方站回上方，月線在季線之上、往上走"),
+    "突破新高": (lambda df: (df.Close > df.Hi60) & (df.VolRatio > 1.5), lambda df: df.VolRatio,
+                 "創 60 天新高，成交量是平常 1.5 倍以上"),
+    "多頭拉回": (lambda df: (df.RSI < 35) & (df.Close > df.MA200), lambda df: 50 - df.RSI,
+                 "長期趨勢向上（在 200 日均線之上），但短期跌深（RSI 低於 35）"),
+    "強勢動能": (lambda df: (df.Ret20 > 0.10) & (df.Close > df.MA60) & (df.Close > df.MA5)
+                 & (df.Ret20.shift(1) <= 0.10), lambda df: df.Ret20 * 10,
+                 "20 天內漲超過 10%，還在季線和 5 日線之上"),
+    "爆量長紅": (lambda df: (df.Ret1 > 0.03) & (df.VolRatio > 2) & (df.Close > df.MA20), lambda df: df.VolRatio,
+                 "單日大漲超過 3%，成交量是平常 2 倍以上"),
+}
+SWING_GRID = list(itertools.product([0.05, 0.08, 0.12], [0.08, 0.15, None], [5, 10, 20]))
+
+
+def swing_signal(df, sname):
+    f, g, _ = SWING[sname]
+    return (f(df) & ~_locked(df)).fillna(False), g(df).fillna(0)
+
+
+def _swing_trades(df, sig, score, sl, tp, hold, c, k, start=None, end=None):
+    o, h, l, cl = (df[k].values for k in ("Open", "High", "Low", "Close"))
+    idx, sv, n = df.index, sig.values, len(df)
+    trades, i = [], 0
+    while i < n - 1:
+        if sv[i] and (start is None or idx[i] >= start) and (end is None or idx[i] < end):
+            e = i + 1
+            entry = o[e]
+            stop, take = entry * (1 - sl), (entry * (1 + tp) if tp else None)
+            exit_px, j = None, e
+            while j < n:
+                if l[j] <= stop:
+                    exit_px = min(o[j], stop) if j > e else stop
+                    break
+                if take and h[j] >= take:
+                    exit_px = max(o[j], take) if j > e else take
+                    break
+                if j - e + 1 >= hold:
+                    exit_px = cl[j]
+                    break
+                j += 1
+            if exit_px is None or (end is not None and idx[j] >= end):
+                break
+            trades.append(dict(code=c, entry_date=idx[e], exit_date=idx[j], entry=entry,
+                               score=float(score.values[i]), ret=exit_px / entry - 1 - k))
+            i = j
+        i += 1
+    return trades
+
+
+def _portfolio(trades, dates, closes):
+    by_entry = {}
+    for t in trades:
+        by_entry.setdefault(t["entry_date"], []).append(t)
+    cash, eq, pos = 1.0, [], []
+    for d in dates:
+        keep = []
+        for p in pos:
+            if p["exit_date"] <= d:
+                cash += p["alloc"] * (1 + p["ret"])
+            else:
+                keep.append(p)
+        pos = keep
+        held = {p["code"] for p in pos}
+        for t in sorted(by_entry.get(d, []), key=lambda t: -t["score"]):
+            if len(pos) >= TOP_N or t["code"] in held:
+                continue
+            alloc = min(cash, (cash + sum(p["alloc"] for p in pos)) / TOP_N)
+            if alloc <= 0:
+                break
+            cash -= alloc
+            pos.append(dict(t, alloc=alloc))
+            held.add(t["code"])
+        v = cash
+        for p in pos:
+            px = closes[p["code"]].get(d, np.nan)
+            v += p["alloc"] * (px / p["entry"] if pd.notna(px) else 1)
+        eq.append(v)
+    return pd.Series(eq, index=dates)
+
+
+def research_swing(data, pool, codes, dates, split, cst):
+    k = cst["normal"]
+    tr_dates, te_dates = dates[dates < split], dates[dates >= split]
+    closes = {c: data[c]["Close"] for c in codes}
+    rows, curves = [], {}
+    for sname, (_, _, desc) in SWING.items():
+        sigs = {c: swing_signal(data[c], sname) for c in codes}
+        best = None
+        for sl, tp, hold in SWING_GRID:
+            tr = []
+            for c in codes:
+                tr += _swing_trades(data[c], *sigs[c], sl, tp, hold, c, k, start=tr_dates[0], end=split)
+            if len(tr) < MIN_TRADES["波段"]:
+                continue
+            st = _stats([t["ret"] for t in tr])
+            if best is None or st["avg"] > best[0]["avg"]:
+                best = (st, (sl, tp, hold))
+        if best is None:
+            continue
+        sl, tp, hold = best[1]
+        te = []
+        for c in codes:
+            te += _swing_trades(data[c], *sigs[c], sl, tp, hold, c, k, start=split)
+        eq = _portfolio(te, te_dates, closes)
+        how = f"明天開盤買；跌 {sl*100:.0f}% 停損" + (f"、漲 {tp*100:.0f}% 停利" if tp else "") + f"；最多抱 {hold} 個交易日"
+        r = _row("波段", pool, sname, desc, how, best[0], _stats([t["ret"] for t in te]), curve_stats(eq),
+                 停損=sl, 停利=tp, 持有=hold)
+        rows.append(r)
+        curves[r["key"]] = eq
+    return rows, curves
+
+
+# ======================= 隔日沖 =======================
+OVERNIGHT = {
+    "強勢收最高": (lambda df: (df.Ret1 > 0.03) & (_closepos(df) > 0.9) & (df.VolRatio > 1.5),
+                   lambda df: df.Ret1 * 10 + df.VolRatio, "今天漲超過 3%、收在當天最高附近、量是平常 1.5 倍以上"),
+    "爆量長紅": (lambda df: (df.Ret1 > 0.03) & (df.VolRatio > 2) & (df.Close > df.MA20),
+                 lambda df: df.VolRatio, "今天漲超過 3%、量是平常 2 倍以上、站在月線之上"),
+    "突破新高": (lambda df: (df.Close > df.Hi60) & (df.VolRatio > 1.5), lambda df: df.VolRatio,
+                 "創 60 天新高、量是平常 1.5 倍以上"),
+    "急跌反彈": (lambda df: (df.Ret1 < -0.04) & (df.RSI < 30), lambda df: 30 - df.RSI,
+                 "今天跌超過 4%、RSI 低於 30"),
+    "跌深但長多": (lambda df: (df.Ret1 < -0.03) & (df.Close > df.MA200), lambda df: -df.Ret1 * 10,
+                   "今天跌超過 3%，但還在 200 日均線之上"),
+}
+ON_MODES = {"收盤買→隔天開盤賣": (lambda df: df.Open.shift(-1) / df.Close - 1, "今天收盤前買，明天開盤賣"),
+            "收盤買→隔天收盤賣": (lambda df: df.Close.shift(-1) / df.Close - 1, "今天收盤前買，明天收盤前賣")}
+
+
+def overnight_signal(df, sname):
+    f, g, _ = OVERNIGHT[sname]
+    return (f(df) & ~_locked(df)).fillna(False), g(df).fillna(0)
+
+
+def research_overnight(data, pool, codes, dates, split, cst):
+    k = cst["normal"]
+    rows, curves = [], {}
+    for sname, (_, _, desc) in OVERNIGHT.items():
+        sigs = {c: overnight_signal(data[c], sname) for c in codes}
+        for mname, (f, how) in ON_MODES.items():
+            ev = {"tr": [], "te": []}
+            for c in codes:
+                df = data[c]
+                s, sc = sigs[c]
+                g = f(df) - k
+                m = s & g.notna() & (df.index >= dates[0])
+                for d, scv, r in zip(df.index[m], sc[m].values, g[m].values):
+                    ev["tr" if d < split else "te"].append((d, scv, r))
+            eq = _daily_curve(ev["te"], dates[dates >= split])
+            r = _row("隔日沖", pool, f"{sname}（{mname}）", desc, how, _stats([e[2] for e in ev["tr"]]),
+                     _stats([e[2] for e in ev["te"]]), curve_stats(eq), 訊號=sname, 模式=mname)
+            rows.append(r)
+            curves[r["key"]] = eq
+    return rows, curves
+
+
+# ======================= 當沖（做多 / 做空） =======================
+# pre：只看昨天就能判斷的條件（盤前候選名單）；cond：加上今天開盤後的條件
+INTRADAY = {
+    "當沖做多": {
+        "開盤一小時走強": dict(entry="10", pre=None, cond=lambda X: (X.h1 > 0.01) & (X.h1pos > 0.8),
+                              desc="開盤第一個小時比昨收漲超過 1%，而且收在這一小時的最高附近"),
+        "開低反彈": dict(entry="10", pre=None, cond=lambda X: (X.gap < -0.015) & (X.h1body > 0.005),
+                         desc="開盤跌超過 1.5%，但第一個小時往上拉"),
+        "跌深搶反彈": dict(entry="10", pre=None, cond=lambda X: (X.h1 < -0.03) & (X.h1pos < 0.3),
+                           desc="第一個小時比昨收跌超過 3%，收在低檔"),
+        "昨天爆量長紅＋今天續強": dict(entry="10", pre=lambda P: (P.prevret > 0.03) & (P.prevvol > 2),
+                                      cond=lambda X: X.h1 > 0, desc="昨天爆量大漲超過 3%，今天第一個小時還在漲"),
+    },
+    "當沖做空": {
+        "開高走低": dict(entry="10", pre=None, cond=lambda X: (X.gap > 0.01) & (X.h1body < -0.005),
+                         desc="開盤漲超過 1%，但第一個小時往下殺"),
+        "開盤一小時走弱": dict(entry="10", pre=None, cond=lambda X: (X.h1 < -0.01) & (X.h1pos < 0.2),
+                              desc="第一個小時比昨收跌超過 1%，收在最低附近"),
+        "昨天大漲今天開高（10點空）": dict(entry="10", pre=lambda P: P.prevret > 0.05, cond=lambda X: X.gap > 0.01,
+                                         desc="昨天大漲超過 5%，今天又開高超過 1%"),
+        "昨天大漲今天開高走低": dict(entry="10", pre=lambda P: P.prevret > 0.05,
+                                    cond=lambda X: (X.gap > 0.01) & (X.h1body < 0),
+                                    desc="昨天大漲超過 5%，今天開高後第一個小時往下"),
+        "昨天大漲今天跳空（開盤空）": dict(entry="09", pre=lambda P: P.prevret > 0.05, cond=lambda X: X.gap > 0.02,
+                                         desc="昨天大漲超過 5%，今天開盤又跳空漲超過 2%"),
+        "RSI過熱開高": dict(entry="10", pre=lambda P: P.rsi > 75, cond=lambda X: X.gap > 0.01,
+                            desc="昨天 RSI 超過 75（過熱），今天又開高超過 1%"),
+    },
+}
+
+
+def intraday_how(play, rule, market="台股"):
+    side = ("買進", "賣出") if play == "當沖做多" else ("先賣出（放空）", "買回")
+    if market == "台股":
+        t, end = ("9:00 開盤" if rule["entry"] == "09" else "10:00"), "13:25 前"
+    else:
+        t = "美東 9:30 開盤（台灣晚上 9:30／10:30）" if rule["entry"] == "09" else "開盤一小時後（美東 10:30）"
+        end = "收盤前（美東 15:55）"
+    return f"{t}{side[0]}，{end}{side[1]}，不留倉"
+
+
+def build_intraday(hourly, daily, codes, need_close=True):
+    """每支股票每天一列。用「當天第幾根小時 K」判斷，台股（9:00 起）、美股（9:30 起）都適用：
+    第 1 根 = 開盤第一小時；第 2 根開盤 = 一小時後進場；最後一根收盤 = 收盤前出場。"""
+    frames = []
+    for c in codes:
+        if c not in hourly or c not in daily:
+            continue
+        h = hourly[c].astype("float64").copy()
+        h["date"] = h.index.normalize()
+        g = h.groupby("date")
+        first = g.nth(0).set_index("date")
+        second = g.nth(1).set_index("date")
+        nbar = g.size()
+        last = g["Close"].last()
+        X = pd.DataFrame(index=first.index)
+        X["code"] = c
+        pc = last.shift(1)
+        o1, h1, l1, c1 = first.Open, first.High, first.Low, first.Close
+        X["gap"], X["h1"], X["h1body"] = o1 / pc - 1, c1 / pc - 1, c1 / o1 - 1
+        X["h1pos"] = ((c1 - l1) / (h1 - l1)).where(h1 > l1, 0.5)
+        X["o9"] = o1
+        X["b10"] = second.Open.reindex(X.index)
+        X["s13"] = last.where(nbar >= 3)
+        d = daily[c]
+        cols = ["Ret1", "VolRatio", "RSI"]
+        prev = d[cols].astype("float64").shift(1)
+        extra = [dt for dt in X.index if dt > d.index[-1]]   # 今天還沒有日線 → 用最後一天當「昨天」
+        if extra:
+            prev = pd.concat([prev, pd.DataFrame([d[cols].iloc[-1].values] * len(extra), index=extra, columns=cols)])
+        X = X.join(prev.rename(columns={"Ret1": "prevret", "VolRatio": "prevvol", "RSI": "rsi"}), how="left")
+        X["L09"], X["L10"] = X.s13 / X.o9 - 1, X.s13 / X.b10 - 1
+        X["S09"], X["S10"] = 1 - X.s13 / X.o9, 1 - X.s13 / X.b10
+        X = X[X.gap.notna()]
+        if need_close:
+            X = X[X.s13.notna() & X.b10.notna()]
+        frames.append(X.reset_index().rename(columns={"index": "date"}))
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+def _rule_mask(X, rule):
+    m = rule["cond"](X)
+    if rule["pre"] is not None:
+        m &= rule["pre"](X)
+    return m.fillna(False)
+
+
+def research_intraday(X, pool, cst, market):
+    k = cst["daytrade"]
+    ds = np.sort(X.date.unique())
+    split = pd.Timestamp(ds[int(len(ds) * 0.6)])
+    te_dates = pd.DatetimeIndex(ds[ds >= np.datetime64(split)])
+    rows, curves = [], {}
+    for play, rules in INTRADAY.items():
+        side = "L" if play == "當沖做多" else "S"
+        for rname, rule in rules.items():
+            col = side + rule["entry"]
+            m = _rule_mask(X, rule)
+            r = X.loc[m, col] - k
+            dts = X.loc[m, "date"]
+            tr, te = r[dts < split], r[dts >= split]
+            score = X.loc[m, "gap"].abs()
+            ev = [(d, s, v) for d, s, v in zip(dts[dts >= split], score[dts >= split], te) if pd.notna(v)]
+            eq = _daily_curve(ev, te_dates)
+            row = _row(play, pool, rname, rule["desc"], intraday_how(play, rule, market), _stats(tr), _stats(te),
+                       curve_stats(eq))
+            rows.append(row)
+            curves[row["key"]] = eq
+    return rows, curves, split
+
+
+# ======================= 全部一起跑 =======================
+def run_all(market, daily, hourly, bench, cst, pools):
+    """pools: {股票池名稱: [ticker, ...]}"""
+    LOCK["on"] = market == "台股"
+    dates = bench.index[bench.index >= bench.index[220]]
+    split = dates[int(len(dates) * 0.6)]
+    rows, curves, splits = [], {}, {"波段": split, "隔日沖": split}
+    for pool, codes in pools.items():
+        codes = [c for c in codes if c in daily]
+        for fn in (research_swing, research_overnight):
+            r, c = fn(daily, pool, codes, dates, split, cst)
+            rows += r
+            curves.update(c)
+        X = build_intraday(hourly, daily, [c for c in codes if c in hourly])
+        if len(X):
+            r, c, isplit = research_intraday(X, pool, cst, market)
+            rows += r
+            curves.update(c)
+            splits["當沖做多"] = splits["當沖做空"] = isplit
+    table = pd.DataFrame(rows)
+    champs = {}
+    for (play, pool), g in table.groupby(["玩法", "股票池"]):
+        ok = g[g["訓練筆數"] >= MIN_TRADES[play]]
+        if ok.empty:
+            continue
+        best = ok.sort_values("訓練每筆", ascending=False).iloc[0]   # 只看訓練期，不偷看驗證期
+        champs[(play, pool)] = dict(best, worth=bool(best["訓練每筆"] > 0 and best["驗證每筆"] > 0))
+    b = bench["Close"].astype("float64")
+    beq = b[b.index >= split] / b[b.index >= split].iloc[0]
+    return dict(table=table, curves=curves, champs=champs, splits=splits, bench_curve=beq,
+                bench=curve_stats(beq))
+
+
+# ======================= 今日訊號 =======================
+def today_daily(daily, play, champ, codes, market="台股"):
+    """波段、隔日沖：看最後一根日 K 有沒有出訊號。"""
+    LOCK["on"] = market == "台股"
+    out = []
+    for c in codes:
+        if c not in daily:
+            continue
+        df = daily[c]
+        if play == "波段":
+            s, sc = swing_signal(df, champ["策略"])
+        else:
+            s, sc = overnight_signal(df, champ["訊號"])
+        if len(s) and s.iloc[-1]:
+            out.append(dict(code=c, score=float(sc.iloc[-1]), status="✅ 出訊號"))
+    return sorted(out, key=lambda p: -p["score"])
+
+
+def today_intraday(hourly_recent, daily, play, champ, codes, today):
+    """當沖：開盤前列候選，開盤後判斷有沒有符合條件。"""
+    rule = INTRADAY[play][champ["策略"]]
+    X = build_intraday(hourly_recent, daily, codes, need_close=False)
+    X = X[X.date == today] if len(X) else X
+    out = []
+    if len(X):  # 已經開盤
+        for _, x in X.iterrows():
+            xs = pd.DataFrame([x])
+            pre_ok = True if rule["pre"] is None else bool(rule["pre"](xs).iloc[0])
+            if not pre_ok:
+                continue
+            ok = bool(rule["cond"](xs).fillna(False).iloc[0])
+            out.append(dict(code=x.code, score=abs(x.gap), gap=x.gap, h1=x.h1,
+                            status="✅ 符合條件" if ok else "❌ 今天不符合"))
+        out = [p for p in out if p["status"].startswith("✅")] + \
+              ([p for p in out if not p["status"].startswith("✅")] if rule["pre"] is not None else [])
+        return out, "open"
+    # 還沒開盤：只能列出昨天就符合前提的候選
+    if rule["pre"] is None:
+        return [], "pre_none"
+    for c in codes:
+        if c not in daily:
+            continue
+        r = daily[c].iloc[-1]
+        P = pd.DataFrame([dict(prevret=float(r.Ret1), prevvol=float(r.VolRatio), rsi=float(r.RSI))])
+        if bool(rule["pre"](P).fillna(False).iloc[0]):
+            out.append(dict(code=c, score=float(r.Ret1), status="⏳ 等開盤確認"))
+    return sorted(out, key=lambda p: -p["score"]), "pre"
