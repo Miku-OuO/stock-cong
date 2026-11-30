@@ -34,7 +34,16 @@ header[data-testid="stHeader"] {background:transparent;}
 @media (max-width:640px){ .play{padding:12px 10px 10px;} .play .emo{font-size:1.6rem!important;}
   .play .nm{font-size:1rem!important;} .badge{font-size:.78rem!important; padding:3px 9px!important;}
   .hero h1{font-size:1.7rem!important;} .hero .bubble{font-size:5rem!important;} }
-.play.on {border-color:#7ed957;}
+.play.on {border-color:#7ed957; background:#fbfff8; box-shadow:0 6px 22px rgba(67,185,127,.25);}
+.play {transition:transform .12s, box-shadow .12s; cursor:pointer; height:100%;}
+div[class*="st-key-card"] {position:relative;}
+div[class*="st-key-card"]:hover .play {transform:translateY(-3px); box-shadow:0 10px 26px rgba(0,0,0,.10);}
+div[class*="st-key-btn"] {position:absolute !important; inset:0 !important; z-index:5; margin:0 !important; height:100% !important;}
+div[class*="st-key-btn"] div[data-testid="stButton"], div[class*="st-key-btn"] button {width:100% !important; height:100% !important;}
+div[class*="st-key-btn"] button {opacity:0; cursor:pointer;}
+.st-key-cards {gap:12px !important;}
+.st-key-cards div[data-testid="stHorizontalBlock"] {flex-wrap:nowrap !important; gap:12px !important;}
+.st-key-cards div[data-testid="stColumn"] {min-width:0 !important; flex:1 1 0 !important; width:auto !important;}
 .play .emo {font-size:2rem; line-height:1;}
 .play .nm {font-weight:900; font-size:1.1rem; margin-top:6px; color:#2d3b2a;}
 .play .ds {font-size:.8rem; color:#7b857a; margin:2px 0 10px;}
@@ -60,6 +69,14 @@ header[data-testid="stHeader"] {background:transparent;}
 .score div {background:white; border-radius:16px; padding:10px 14px; box-shadow:0 2px 10px rgba(0,0,0,.05); flex:1; min-width:110px;}
 .score small {color:#8a948a;} .score b {display:block; font-size:1.25rem; color:#2d3b2a;}
 
+div[data-testid="stPlotlyChart"] {background:white; border-radius:18px; padding:6px;
+  box-shadow:0 4px 18px rgba(0,0,0,.06); overflow:hidden;}
+div[data-testid="stExpander"] details {background:white; border:2px solid #cfe8c2; border-radius:16px;
+  box-shadow:0 2px 10px rgba(0,0,0,.05);}
+div[data-testid="stExpander"] summary {padding:.7rem 1rem;}
+div[data-testid="stExpander"] summary p {font-weight:700; color:#2f7a12; font-size:1rem;}
+div[data-testid="stExpander"] summary svg {color:#43b97f;}
+div[data-testid="stExpander"] a {color:#1f5fbf; text-decoration:none;}
 .note {background:#fff7e0; border-radius:14px; padding:10px 14px; font-size:.88rem; color:#7a5a00; margin:8px 0;}
 .foot {text-align:center; color:#a0a8a0; font-size:.78rem; margin:2rem 0 1rem;}
 div[data-testid="stTabs"] button p {font-size:1rem; font-weight:700;}
@@ -132,16 +149,22 @@ def winr(x):
     return "—" if x is None or pd.isna(x) else f"{x*100:.0f}%"
 
 
+AXIS = dict(fixedrange=True, automargin=True, tickfont=dict(size=13, color="#2d3b2a"), linecolor="#c9d3c6", showline=True,
+            gridcolor="#eef1ec")
+CHART_STYLE = dict(plot_bgcolor="white", paper_bgcolor="white", dragmode=False, hovermode="x",
+                   margin=dict(l=10, r=10, t=12, b=8), font=dict(family="Noto Sans TC, Arial, sans-serif", color="#2d3b2a"),
+                   xaxis=dict(AXIS, showgrid=False), yaxis=dict(AXIS, side="right", automargin=True))
+PLOT_CFG = {"displayModeBar": False, "scrollZoom": False, "doubleClick": False}
+
+
 def kchart(df, days=90, height=260):
     d = df.tail(days)
     fig = go.Figure(go.Candlestick(x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close,
                                    increasing_line_color="#ff6b81", decreasing_line_color="#3cc47c",
                                    increasing_fillcolor="#ff8fa0", decreasing_fillcolor="#6ad79a", name="K線"))
     fig.add_trace(go.Scatter(x=d.index, y=d.MA20, name="月線", line=dict(width=2, color="#f7b500")))
-    fig.update_layout(height=height, margin=dict(l=0, r=0, t=6, b=0), xaxis_rangeslider_visible=False,
-                      showlegend=False, plot_bgcolor="white", paper_bgcolor="rgba(0,0,0,0)",
-                      xaxis=dict(showgrid=False), yaxis=dict(gridcolor="#f0f0f0"))
-    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
+    fig.update_layout(height=height, xaxis_rangeslider_visible=False, showlegend=False, **CHART_STYLE)
+    fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])], tickformat="%m/%d")
     return fig
 
 
@@ -245,21 +268,28 @@ with tab1:
                                 format_func=lambda p: POOL_LABEL[p], key="pool") or "熱門股"
     info = {p: (lambda ch, pk, stt: (ch, *status(ch, pk, stt)))(*todays(p, pool)) for p in S.PLAYS}
 
-    st.markdown("<div class='sec'>今天怎麼玩？</div>", unsafe_allow_html=True)
-    default_play = next((p for p in S.PLAYS if info[p][1] == "b-go"), "波段")
-    play = st.session_state.get("play_pick") or default_play
-    cards = []
-    for p in S.PLAYS:
-        ch, cls, txt, _ = info[p]
-        emo, short, _ = PLAY_INFO[p]
-        stat = "" if ch is None else f"勝率 {winr(ch['驗證勝率'])}<br>平均每次 {pct(ch['驗證每筆'])}"
-        cards.append(f"<div class='play {'on' if p == play else ''}'><div class='emo'>{emo}</div>"
-                     f"<div class='nm'>{p}</div><div class='ds'>{short}</div>"
-                     f"<span class='badge {cls}'>{txt}</span><div class='st'>{stat}</div></div>")
-    st.markdown("<div class='grid'>" + "".join(cards) + "</div>", unsafe_allow_html=True)
-    st.write("")
-    play = st.segmented_control("👇 點一種玩法看今天的股票", S.PLAYS, default=default_play, key="play_pick",
-                                format_func=lambda p: f"{PLAY_INFO[p][0]} {p}") or default_play
+    st.markdown("<div class='sec'>今天怎麼玩？<small style='font-size:.8rem;color:#8a948a;font-weight:500'>　👆 點卡片看今天的股票</small></div>",
+                unsafe_allow_html=True)
+    if st.session_state.get("play_sel") not in S.PLAYS:
+        st.session_state["play_sel"] = next((p for p in S.PLAYS if info[p][1] == "b-go"), "波段")
+
+    def _pick(p):
+        st.session_state["play_sel"] = p
+
+    play = st.session_state["play_sel"]
+    with st.container(key="cards"):
+        for row in (S.PLAYS[:2], S.PLAYS[2:]):
+            cols = st.columns(2, gap="small")
+            for col, p in zip(cols, row):
+                ch, cls, txt, _ = info[p]
+                emo, short, _ = PLAY_INFO[p]
+                stat = "" if ch is None else f"勝率 {winr(ch['驗證勝率'])}<br>平均每次 {pct(ch['驗證每筆'])}"
+                with col, st.container(key=f"card{S.PLAYS.index(p)}"):
+                    st.markdown(f"<div class='play {'on' if p == play else ''}'><div class='emo'>{emo}</div>"
+                                f"<div class='nm'>{p}</div><div class='ds'>{short}</div>"
+                                f"<span class='badge {cls}'>{txt}</span><div class='st'>{stat}</div></div>",
+                                unsafe_allow_html=True)
+                    st.button(p, key=f"btn{S.PLAYS.index(p)}", on_click=_pick, args=(p,), width="stretch")
 
     ch, cls, txt, show = info[play]
     if ch is not None:
@@ -306,7 +336,7 @@ with tab1:
 <div class='how'>👉 {ch['操作']}{stop}</div>
 <div class='mini'>收盤 {r.Close:.2f}（{pct(r.Ret1)}）· 成交量是平常的 {r.VolRatio:.1f} 倍 · 每支最多放 20% 資金</div>
 </div>""", unsafe_allow_html=True)
-            st.plotly_chart(kchart(df), width="stretch", key=f"k_{play}_{t}", config={"displayModeBar": False})
+            st.plotly_chart(kchart(df), width="stretch", key=f"k_{play}_{t}", config=PLOT_CFG)
             with st.expander("📰 相關新聞"):
                 show_news(news(market, CODES.get(t, t), NAMES.get(t, "")))
 
@@ -325,7 +355,7 @@ with tab2:
 <div><small>近 20 天</small><b>{pct(r.Ret20)}</b></div></div>""", unsafe_allow_html=True)
     days = st.segmented_control("期間", [60, 120, 250], default=120, label_visibility="collapsed",
                                 format_func=lambda x: {60: "3 個月", 120: "半年", 250: "1 年"}[x]) or 120
-    st.plotly_chart(kchart(df, days, 320), width="stretch", config={"displayModeBar": False})
+    st.plotly_chart(kchart(df, days, 320), width="stretch", config=PLOT_CFG)
     S.LOCK["on"] = market == "台股"
     fired = [f"📅 波段・{n}" for n in S.SWING if S.swing_signal(df, n)[0].iloc[-1]]
     fired += [f"🌙 隔日沖・{n}" for n in S.OVERNIGHT if S.overnight_signal(df, n)[0].iloc[-1]]
@@ -352,9 +382,11 @@ with tab3:
         be = be[be.index >= sp] / be[be.index >= sp].iloc[0]
     fig.add_trace(go.Scatter(x=be.index, y=be * 100, name=f"買 {cfg['bench_name']} 放著",
                              line=dict(width=2, dash="dot", color="#7aa7ff")))
-    fig.update_layout(height=320, title="投入 100 元會變成多少？", margin=dict(l=0, r=0, t=40, b=0),
-                      legend=dict(orientation="h", y=-0.2), plot_bgcolor="white", paper_bgcolor="rgba(0,0,0,0)")
-    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    fig.update_layout(height=340, **dict(CHART_STYLE, margin=dict(l=12, r=12, t=48, b=8)),
+                      title=dict(text="投入 100 元會變成多少？", font=dict(size=16)),
+                      legend=dict(orientation="h", y=-0.15, font=dict(size=13)))
+    fig.update_xaxes(tickformat="%Y/%m")
+    st.plotly_chart(fig, width="stretch", config=PLOT_CFG)
 
     sub = R["table"][R["table"]["玩法"] == play2].copy()
     sub["股票池"] = sub["股票池"].map(POOL_LABEL)
