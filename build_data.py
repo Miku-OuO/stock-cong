@@ -25,11 +25,12 @@ def build(market):
     cfg = core.MARKETS[market]
     uni = core.get_universe(market)
     daily = core.load_daily(list(uni.ticker) + [cfg["bench"]])
-    bench = daily.pop(cfg["bench"])
-    hot = [t for t in uni.ticker[: cfg["n_hourly"]]]
+    bench = daily[cfg["bench"]] if (uni.ticker == cfg["bench"]).any() else daily.pop(cfg["bench"])
+    hot = core.hot_tickers(uni, market)
     hourly = core.load_hourly(hot, cfg["tz"])
     recent = core.load_hourly(hot, cfg["tz"], period="5d")
     pools = {p: [t for t in uni.ticker[uni.pool == p] if t in daily] for p in core.POOL_NAMES}
+    pools = {p: v for p, v in pools.items() if v}
     print(f"[{market}] 下載完成 {len(daily)} 支日線、{len(hourly)} 支小時線，{time.time()-t0:.0f} 秒", flush=True)
 
     research = {}

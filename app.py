@@ -135,7 +135,7 @@ PLAY_INFO = {
     "當沖做多": ("⚡", "當天買賣", "先買後賣，不留倉"),
     "當沖做空": ("🔻", "當天先賣後買", "賭它今天會跌"),
 }
-POOL_LABEL = {"熱門股": "🔥 熱門股", "一般股": "🌿 一般股"}
+POOL_LABEL = {"熱門股": "🔥 熱門股", "一般股": "🌿 一般股", "ETF": "📦 ETF"}
 THIN = 0.002
 
 
@@ -192,12 +192,12 @@ def _live_snap(market):
     cfg = core.MARKETS[market]
     uni = core.get_universe(market)
     daily = core.load_daily(list(uni.ticker) + [cfg["bench"]])
-    bench = daily.pop(cfg["bench"])
-    hot = list(uni.ticker[: cfg["n_hourly"]])
+    bench = daily[cfg["bench"]] if (uni.ticker == cfg["bench"]).any() else daily.pop(cfg["bench"])
+    hot = core.hot_tickers(uni, market)
     hourly = core.load_hourly(hot, cfg["tz"])
     recent = core.load_hourly(hot, cfg["tz"], period="5d")
     uni = uni[uni.ticker.isin(daily)].reset_index(drop=True)
-    pools = {p: list(uni.ticker[uni.pool == p]) for p in core.POOL_NAMES}
+    pools = {p: list(uni.ticker[uni.pool == p]) for p in core.POOL_NAMES if (uni.pool == p).any()}
     snap = dict(market=market, built_at=time.time(), last_day=bench.index[-1], uni=uni, daily=daily, bench=bench,
                 hot=hot, recent=recent, research={}, source="live", _full=(daily, hourly, bench, pools))
     _research(snap, market, DEFAULT_FEE[market])
@@ -366,7 +366,8 @@ else:
     with st.spinner("🌱 正在用新的手續費重新試算，大約 1 分鐘…"):
         R = _research(snap, market, fee_key) or snap["research"][DEFAULT_FEE[market]]
 champs = R["champs"]
-pools = {p: list(uni.ticker[uni.pool == p]) for p in core.POOL_NAMES}
+POOLS_HERE = [p for p in core.POOL_NAMES if (uni.pool == p).any()]
+pools = {p: list(uni.ticker[uni.pool == p]) for p in POOLS_HERE}
 
 st.markdown(f"""<div class='hero'><div class='bubble'>🌱</div>
 <h1>股市蔥蔥蔥</h1><p>每天幫你挑股票，賺多少、賠多少都老實說 🧅</p>
@@ -420,7 +421,7 @@ def ratings_now():
         memo[key] = base
     rates = {t: dict(v) for t, v in memo[key].items()}
     for play in ("當沖做多", "當沖做空"):        # 加上今天盤中的當沖訊號
-        for pool_ in core.POOL_NAMES:
+        for pool_ in POOLS_HERE:
             ch, picks, state = todays(play, pool_)
             if ch is None or not ch["worth"] or state != "open":
                 continue
@@ -475,7 +476,7 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs(["🌱 今日推薦", "🔍 搜尋", "⭐
 
 # ======================= 今日推薦 =======================
 with tab1:
-    pool = st.segmented_control("股票池", list(core.POOL_NAMES), default="熱門股", label_visibility="collapsed",
+    pool = st.segmented_control("股票池", POOLS_HERE, default="熱門股", label_visibility="collapsed",
                                 format_func=lambda p: POOL_LABEL[p], key="pool") or "熱門股"
     info = {p: (lambda ch, pk, stt: (ch, *status(ch, pk, stt)))(*todays(p, pool)) for p in S.PLAYS}
 
@@ -617,8 +618,8 @@ with tab4:
                                  format_func=lambda p: f"{PLAY_INFO[p][0]} {p}") or "波段"
     sp = R["splits"].get(play2)
     fig = go.Figure()
-    colors = {"熱門股": "#43b97f", "一般股": "#ff8fab"}
-    for pool_ in core.POOL_NAMES:
+    colors = {"熱門股": "#43b97f", "一般股": "#ff8fab", "ETF": "#7a8cff"}
+    for pool_ in POOLS_HERE:
         ch = champs.get((play2, pool_))
         if ch is not None and ch["key"] in R["curves"]:
             eq = R["curves"][ch["key"]]
@@ -662,6 +663,9 @@ with tab5:
 
 #### 🧪 成績怎麼算的？
 前 60% 的時間用來挑方法，後 40% 完全沒碰過，專門用來打分數，這樣才不會自己騙自己。
+
+#### 📦 台股 ETF
+收錄成交金額前 100 名的 ETF，加上 0050、0056、00878、00919 這些常見的。ETF 的證交稅是 0.1%（個股是 0.3%），回測已經照這個算。槓桿型（L）、反向型（R）波動比較大，要特別小心。
 
 #### 🌟 推薦程度怎麼看？
 - **5 級 🌟 值得注意**：今天出現某種玩法「目前最好的方法」的訊號，而且回測扣完費用有賺。

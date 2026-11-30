@@ -358,14 +358,20 @@ def run_all(market, daily, hourly, bench, cst, pools):
     split = dates[int(len(dates) * 0.6)]
     rows, curves, splits = [], {}, {"波段": split, "隔日沖": split}
     for pool, codes in pools.items():
-        codes = [c for c in codes if c in daily]
+        codes = [c for c in codes if c in daily and len(daily[c]) > 300]
+        if not codes:
+            continue
+        pc = cst
+        if market == "台股" and pool == "ETF":     # ETF 證交稅 0.1%（當沖也一樣）
+            fee2 = cst["daytrade"] - TAX["daytrade"]
+            pc = {"normal": fee2 + 0.001, "daytrade": fee2 + 0.001}
         for fn in (research_swing, research_overnight):
-            r, c = fn(daily, pool, codes, dates, split, cst)
+            r, c = fn(daily, pool, codes, dates, split, pc)
             rows += r
             curves.update(c)
         X = build_intraday(hourly, daily, [c for c in codes if c in hourly])
         if len(X):
-            r, c, isplit = research_intraday(X, pool, cst, market)
+            r, c, isplit = research_intraday(X, pool, pc, market)
             rows += r
             curves.update(c)
             splits["當沖做多"] = splits["當沖做空"] = isplit

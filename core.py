@@ -16,7 +16,12 @@ MARKETS = {
     "美股": dict(n_total=1000, n_hot=200, n_hourly=200, bench="SPY", bench_name="SPY（S&P 500 ETF）",
                  tz="America/New_York", flag="🇺🇸"),
 }
-POOL_NAMES = ("熱門股", "一般股")
+POOL_NAMES = ("熱門股", "一般股", "ETF")
+N_ETF, N_ETF_HOURLY = 100, 40
+# 一定要收的常見 ETF（就算當天成交金額沒進前 100 名）
+MUST_ETF = ["0050", "0056", "00878", "006208", "00919", "00929", "00940", "00713", "0052", "00692", "00881",
+            "00891", "00892", "00927", "00830", "00662", "00757", "00646", "00631L", "00632R", "00679B",
+            "00687B", "00937B", "00720B", "00751B", "00772B", "00918", "00915", "00934", "00939", "00946"]
 
 # 抓不到上市清單時的備用名單（成交量大的上市股）
 TWSE_FALLBACK = {
@@ -38,6 +43,17 @@ TWSE_FALLBACK = {
 }
 
 
+TWSE_ETF_FALLBACK = {
+    "0050": "元大台灣50", "0056": "元大高股息", "00878": "國泰永續高股息", "006208": "富邦台50",
+    "00919": "群益台灣精選高息", "00929": "復華台灣科技優息", "00940": "元大台灣價值高息", "00713": "元大台灣高息低波",
+    "0052": "富邦科技", "00692": "富邦公司治理", "00881": "國泰台灣科技龍頭", "00891": "中信關鍵半導體",
+    "00892": "富邦台灣半導體", "00927": "群益半導體收益", "00830": "國泰費城半導體", "00662": "富邦NASDAQ",
+    "00757": "統一FANG+", "00646": "元大S&P500", "00631L": "元大台灣50正2", "00632R": "元大台灣50反1",
+    "00918": "大華優利高填息30", "00915": "凱基優選高股息30", "00934": "中信成長高股息", "00939": "統一台灣高息動能",
+    "00946": "群益科技高息成長",
+}
+
+
 def _num(x):
     try:
         return float(str(x).replace(",", "").replace("$", ""))
@@ -45,29 +61,46 @@ def _num(x):
         return np.nan
 
 
+def _get_json(urls, tries=3):
+    for attempt in range(tries):
+        for u in urls:
+            try:
+                r = requests.get(u, headers=UA, timeout=20)
+                r.raise_for_status()
+                return r.json()
+            except Exception:
+                pass
+        time.sleep(3 * (attempt + 1))
+    return None
+
+
 def _tw_universe():
     rows = []
-    try:
-        r = requests.get("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL", headers=UA, timeout=20)
-        r.raise_for_status()
-        for x in r.json():
+    js = _get_json(["https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"])
+    if js:
+        for x in js:
             rows.append(dict(code=x["Code"], name=x["Name"], value=_num(x.get("TradeValue")), suffix=".TW"))
-    except Exception:
-        for i, (c, n) in enumerate(TWSE_FALLBACK.items()):
-            rows.append(dict(code=c, name=n, value=1e12 - i, suffix=".TW"))
-    try:
-        r = requests.get("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes", headers=UA, timeout=20)
-        r.raise_for_status()
-        for x in r.json():
-            rows.append(dict(code=x["SecuritiesCompanyCode"], name=x["CompanyName"],
-                             value=_num(x.get("TransactionAmount")), suffix=".TWO"))
-    except Exception:
-        pass
+    else:
+        js = _get_json(["https://www.twse.com.tw/exchangeReport/STOCK_DAY_ALL?response=json"])
+        if js and js.get("data"):
+            f = js.get("fields", [])
+            ci, ni = f.index("證券代號") if "證券代號" in f else 0, f.index("證券名稱") if "證券名稱" in f else 1
+            vi = f.index("成交金額") if "成交金額" in f else 3
+            for x in js["data"]:
+                rows.append(dict(code=x[ci], name=x[ni], value=_num(x[vi]), suffix=".TW"))
+        else:   # 都抓不到：用備用名單（成交量大的上市股＋常見 ETF）
+            for i, (c, n) in enumerate({**TWSE_FALLBACK, **TWSE_ETF_FALLBACK}.items()):
+                rows.append(dict(code=c, name=n, value=1e12 - i, suffix=".TW"))
+    js = _get_json(["https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes"])
+    for x in js or []:
+        rows.append(dict(code=x["SecuritiesCompanyCode"], name=x["CompanyName"],
+                         value=_num(x.get("TransactionAmount")), suffix=".TWO"))
     df = pd.DataFrame(rows)
-    df = df[df.code.str.fullmatch(r"[1-9]\d{3}")]          # 只要一般股票（排除 ETF、權證、債券）
     df["name"] = df.name.str.strip().str.rstrip("*")
     df["ticker"] = df.code + df.suffix
-    return df
+    df["is_etf"] = df.code.str.fullmatch(r"00\d{2,4}[A-Z]?")
+    keep = df.code.str.fullmatch(r"[1-9]\d{3}") | df.is_etf      # 一般股票＋ETF（排除權證、債券等）
+    return df[keep]
 
 
 def _clean_us_name(n):
@@ -98,53 +131,78 @@ def _us_universe():
 def get_universe(market):
     cfg = MARKETS[market]
     df = _tw_universe() if market == "台股" else _us_universe()
-    df = df.dropna(subset=["value"]).sort_values("value", ascending=False).head(cfg["n_total"]).reset_index(drop=True)
-    df["pool"] = np.where(df.index < cfg["n_hot"], POOL_NAMES[0], POOL_NAMES[1])
-    return df[["code", "name", "ticker", "value", "pool"]]
+    if "is_etf" not in df:
+        df["is_etf"] = False
+    df = df.dropna(subset=["value"]).sort_values("value", ascending=False)
+    stocks = df[~df.is_etf].head(cfg["n_total"]).reset_index(drop=True)
+    stocks["pool"] = np.where(stocks.index < cfg["n_hot"], POOL_NAMES[0], POOL_NAMES[1])
+    etf = df[df.is_etf]
+    etf = etf[(etf.index.isin(etf.head(N_ETF).index)) | etf.code.isin(MUST_ETF)].assign(pool="ETF")
+    return pd.concat([stocks, etf], ignore_index=True)[["code", "name", "ticker", "value", "pool"]]
+
+
+def hot_tickers(uni, market):
+    """需要盤中小時 K 的股票：熱門的個股＋熱門的 ETF。"""
+    n = MARKETS[market]["n_hourly"]
+    return list(uni.ticker[uni.pool != "ETF"][:n]) + list(uni.ticker[uni.pool == "ETF"][:N_ETF_HOURLY])
 
 
 # ---------------- 下載 ----------------
 def _download(tickers, chunk=150, pause=1.0, **kw):
+    """分批下載；沒抓到的會再用小批補抓兩輪（Yahoo 偶爾會擋掉整批）。"""
     import yfinance as yf
-    out = {}
-    for i in range(0, len(tickers), chunk):
-        part = tickers[i:i + chunk]
-        for attempt in range(3):
-            try:
-                raw = yf.download(part, auto_adjust=True, group_by="ticker", progress=False, threads=True, **kw)
-                break
-            except Exception:
-                time.sleep(5 * (attempt + 1))
-        else:
-            continue
-        have = set(raw.columns.get_level_values(0)) if isinstance(raw.columns, pd.MultiIndex) else set()
-        for t in part:
-            if t not in have:
+    out, todo = {}, list(dict.fromkeys(tickers))
+    for rnd, size in enumerate((chunk, 40, 10)):
+        if not todo:
+            break
+        if rnd:
+            time.sleep(5)
+        for i in range(0, len(todo), size):
+            part = todo[i:i + size]
+            raw = None
+            for attempt in range(3):
+                try:
+                    raw = yf.download(part, auto_adjust=True, group_by="ticker", progress=False, threads=True, **kw)
+                    break
+                except Exception:
+                    time.sleep(5 * (attempt + 1))
+            if raw is None or not isinstance(raw.columns, pd.MultiIndex):
                 continue
-            df = raw[t][["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Open", "Close"])
-            if len(df):
-                out[t] = df
-        time.sleep(pause)
+            have = set(raw.columns.get_level_values(0))
+            for t in part:
+                if t not in have:
+                    continue
+                df = raw[t][["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Open", "Close"])
+                if len(df):
+                    out[t] = df
+            time.sleep(pause)
+        todo = [t for t in todo if t not in out]
     return out
+
+
+def is_tw_etf(t):
+    return bool(re.fullmatch(r"00\d{2,4}[A-Z]?\.TWO?", t))
 
 
 def load_daily(tickers, period="5y"):
     out = {}
     for t, df in _download(list(tickers), period=period).items():
         df = df[df["Volume"] > 0]
+        etf = is_tw_etf(t)
         if t.endswith((".TW", ".TWO")):
-            df = _drop_bad_tw_history(df)
-        if len(df) > 300:
+            # 個股一天最多漲跌 10%；ETF 有的沒有漲跌幅限制（槓桿、海外），只抓更誇張的錯誤
+            df = _drop_bad_tw_history(df, 0.35 if etf else 0.11)
+        if len(df) > (60 if etf else 300):          # 新上市的 ETF 也收（可以搜尋、看 K 線）
             df.index = pd.to_datetime(df.index).tz_localize(None)
             out[t] = add_indicators(df).astype("float32")
     return out
 
 
-def _drop_bad_tw_history(df):
+def _drop_bad_tw_history(df, thr=0.11):
     """台股一天最多漲跌 10%。出現超過 11% 的跳動，通常是減資、面額變更等資料沒調整好，
     這天以前的資料不可靠，只保留之後的部分。（剛上市前幾天沒有漲跌幅限制，不算。）"""
     pc = df["Close"].shift(1)
-    jump = ((df["Close"] / pc - 1).abs() > 0.11) | ((df["Open"] / pc - 1).abs() > 0.11)
+    jump = ((df["Close"] / pc - 1).abs() > thr) | ((df["Open"] / pc - 1).abs() > thr)
     jump.iloc[:6] = False
     if jump.any():
         df = df.loc[jump[jump].index[-1]:].iloc[1:]
