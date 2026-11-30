@@ -13,8 +13,17 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+import importlib
+
 import core
 import strategies as S
+
+# 程式更新後，雲端主機有時還留著舊版的 core / strategies，偵測到檔案變新就重新載入
+for _m in (core, S):
+    _mt = os.path.getmtime(_m.__file__)
+    if getattr(_m, "_loaded_mtime", None) != _mt:
+        importlib.reload(_m)
+        _m._loaded_mtime = _mt
 
 st.set_page_config(page_title="股市蔥蔥蔥", page_icon="🌱", layout="centered")
 
