@@ -1,4 +1,5 @@
-"""股市蔥蔥蔥 — 股票清單（台股＋美股）、資料下載、指標、新聞"""
+"""股市蔥蔥蔥 — 股票清單（台股＋美股）、資料下載、指標、新聞、三大法人"""
+import html
 import re
 import time
 import urllib.parse
@@ -258,8 +259,9 @@ def _gnews(q, lang):
             dt = parsedate_to_datetime(it.findtext("pubDate"))
         except Exception:
             dt = None
-        items.append(dict(title=it.findtext("title") or "", link=it.findtext("link"),
-                          source=it.findtext("source") or "", date=dt, lang=lang))
+        title = it.findtext("title") or ""
+        items.append(dict(title=title, link=it.findtext("link"), source=it.findtext("source") or "", date=dt,
+                          lang=lang, score=sentiment(re.sub(r"\s+-\s+[^-]{1,30}$", "", title))))
     return items
 
 
@@ -380,3 +382,198 @@ def live_quotes(market, tickers):
     if rest:
         q.update(_yf_quotes(rest, MARKETS[market]["tz"]))
     return q
+
+
+# ======================= 以下參考同事「虛擬辦公室」的做法 =======================
+# 1. 三大法人買賣超（證交所 T86 + 櫃買中心）
+# 2. 鉅亨網新聞 + 利多利空關鍵字打分數
+# 3. 法人＋新聞合成「買壓／賣壓」分數，拿來審核推薦方向
+
+def _tw_date(s):
+    """'1151201'（民國）或 '20261201' → '2026/12/01'"""
+    s = str(s).strip()
+    if len(s) == 7:
+        return f"{int(s[:3]) + 1911}/{s[3:5]}/{s[5:]}"
+    if len(s) == 8:
+        return f"{s[:4]}/{s[4:6]}/{s[6:]}"
+    return s
+
+
+def get_institutional():
+    """台股三大法人買賣超（最近一個交易日）。
+    回傳 (dict ticker → dict(net, foreign, trust, dealer) 單位：股, {"上市": 日期, "上櫃": 日期})"""
+    out, dates = {}, {}
+    # 上市：證交所 T86
+    try:
+        r = requests.get("https://www.twse.com.tw/rwd/zh/fund/T86?selectType=ALLBUT0999&response=json",
+                         headers=UA, timeout=20)
+        r.raise_for_status()
+        d = r.json()
+        if d.get("stat") == "OK":
+            f = d["fields"]
+
+            def col(*keys):
+                for i, name in enumerate(f):
+                    if all(k in name for k in keys):
+                        return i
+                return None
+            i_for = col("外陸資買賣超股數", "不含外資自營商")
+            i_trust = col("投信買賣超股數")
+            i_dealer = f.index("自營商買賣超股數") if "自營商買賣超股數" in f else None
+            i_net = len(f) - 1
+            for row in d["data"]:
+                code = row[0].strip()
+                if re.fullmatch(r"[1-9]\d{3}", code):
+                    g = lambda i: _num(row[i]) if i is not None else np.nan
+                    out[code + ".TW"] = dict(net=g(i_net), foreign=g(i_for), trust=g(i_trust), dealer=g(i_dealer))
+            dates["上市"] = _tw_date(d.get("date", ""))
+    except Exception:
+        pass
+    # 上櫃：櫃買中心 OpenAPI
+    try:
+        r = requests.get("https://www.tpex.org.tw/openapi/v1/tpex_3insti_daily_trading", headers=UA, timeout=20)
+        r.raise_for_status()
+        rows = r.json()
+        for x in rows:
+            code = str(x.get("SecuritiesCompanyCode", "")).strip()
+            if not re.fullmatch(r"[1-9]\d{3}", code):
+                continue
+            k = {key.replace(" ", ""): v for key, v in x.items()}
+            out[code + ".TWO"] = dict(
+                net=_num(k.get("TotalDifference")),
+                foreign=_num(k.get("ForeignInvestorsIncludeMainlandAreaInvestors-Difference")),
+                trust=_num(k.get("SecuritiesInvestmentTrustCompanies-Difference")),
+                dealer=_num(k.get("Dealers-Difference")))
+        if rows:
+            dates["上櫃"] = _tw_date(rows[0].get("Date", ""))
+    except Exception:
+        pass
+    return out, dates
+
+
+def inst_score(inst, avg_vol):
+    """法人買賣超占平常成交量的比例 → -3～+3 分（同事的算法：買超 5% 的量就算 +1 分）。"""
+    if not inst or not avg_vol or pd.isna(inst.get("net")) or avg_vol <= 0:
+        return 0.0
+    return float(max(-3, min(3, inst["net"] / avg_vol * 20)))
+
+
+# ---------- 新聞利多利空打分數（同事的關鍵字表，再加一點英文） ----------
+_POS = {"漲停": 3, "漲停板": 3, "大漲": 2, "飆漲": 2, "噴出": 2, "創新高": 2, "新高": 1.5, "營收創": 2,
+        "獲利成長": 2, "轉盈": 2, "優於預期": 2, "上修": 2, "調升": 1, "買超": 2, "加碼": 1, "大單": 1.5,
+        "接單": 1, "訂單": 1, "擴產": 1, "利多": 2, "強勢": 1, "搶進": 2, "看好": 1, "庫藏股": 2,
+        "回購": 1, "爆量": 1, "年增": 1, "季增": 1, "月增": 0.5, "成長": 0.5, "漲": 0.5, "旺": 0.5,
+        "surge": 2, "soar": 2, "jump": 1.5, "rally": 1.5, "record high": 2, "beats": 2, "beat": 1.5,
+        "upgrade": 2, "raises": 1, "raised": 1, "buyback": 1.5, "strong": 1, "gain": 0.5, "rise": 0.5}
+_NEG = {"跌停": 3, "跌停板": 3, "大跌": 2, "重挫": 2, "崩跌": 2, "下修": 2, "調降": 1,
+        "虧損": 2, "衰退": 2, "賣超": 2, "減碼": 1, "砍單": 2, "利空": 2, "弱勢": 1, "低於預期": 2,
+        "處置": 2, "違約": 3, "停工": 2, "裁員": 1, "倒貨": 2, "減產": 1, "警示": 1, "下滑": 1,
+        "摜破": 2, "失守": 1.5, "年減": 1, "季減": 1, "月減": 0.5, "跌": 0.5, "淡": 0.5,
+        "plunge": 2, "tumble": 2, "slump": 2, "sink": 1.5, "misses": 2, "miss": 1.5, "downgrade": 2,
+        "cuts": 1, "lawsuit": 1.5, "probe": 1.5, "layoff": 1, "weak": 1, "fall": 0.5, "drop": 0.5}
+_LEX = sorted([(w, s) for w, s in _POS.items()] + [(w, -s) for w, s in _NEG.items()], key=lambda x: -len(x[0]))
+
+
+def sentiment(text):
+    """關鍵字粗略打分數：正的偏利多、負的偏利空，-4～+4。"""
+    text, s = (text or "").lower(), 0.0
+    for w, v in _LEX:
+        if w.isascii():                      # 英文要整個字對上，避免 enterprise 被當成 rise
+            text, n = re.subn(r"\b" + re.escape(w) + r"\b", " ", text)
+        else:
+            n = text.count(w)
+            text = text.replace(w, " ")
+        s += v * n
+    return max(-4.0, min(4.0, s))
+
+
+def tone_icon(score):
+    return "🔺" if score >= 1 else "🔻" if score <= -1 else "▫️"
+
+
+# ---------- 鉅亨網台股新聞 ----------
+def cnyes_news(limit=80):
+    """鉅亨網台股新聞＋頭條。每則附上它提到的股票代號（codes）與利多利空分數（score）。"""
+    out, seen = [], set()
+    for cat, n in (("tw_stock", limit), ("headline", limit // 2)):
+        try:
+            r = requests.get(f"https://api.cnyes.com/media/api/v1/newslist/category/{cat}?limit={n}",
+                             headers=UA, timeout=15)
+            r.raise_for_status()
+            for x in r.json()["items"]["data"]:
+                if x["newsId"] in seen:
+                    continue
+                seen.add(x["newsId"])
+                title = html.unescape(x.get("title") or "")
+                summary = html.unescape(x.get("summary") or "")
+                codes = [str(m.get("code")) for m in (x.get("market") or [])
+                         if re.fullmatch(r"[1-9]\d{3}", str(m.get("code", "")))]
+                out.append(dict(title=title, summary=summary, link=f"https://news.cnyes.com/news/id/{x['newsId']}",
+                                source="鉅亨網", date=pd.Timestamp(int(x["publishAt"]), unit="s", tz="UTC")
+                                .tz_convert("Asia/Taipei").to_pydatetime(),
+                                lang="zh", codes=codes, score=sentiment(title * 2 + summary) / 2))
+        except Exception:
+            pass
+    return out
+
+
+def tag_news(items, uni):
+    """用股票名稱幫新聞補標代號（避開「統一」「中華」這類容易誤判的名字）。"""
+    ambiguous = {"統一", "大成", "中華", "國產", "亞洲", "台灣", "光明", "全球", "大同", "永大", "美食", "新光",
+                 "聯合", "中興", "正道", "鼎元", "日勝", "華新", "遠東", "東元", "合一", "全新", "原相"}
+    names = sorted([(re.sub(r"-(KY|DR)$", "", n), c) for c, n in zip(uni.code, uni.name)
+                    if len(re.sub(r"-(KY|DR)$", "", n)) >= 2 and re.sub(r"-(KY|DR)$", "", n) not in ambiguous],
+                   key=lambda p: -len(p[0]))
+    valid = set(uni.code)
+    for it in items:
+        text = it["title"] + " " + it.get("summary", "")
+        codes = set(it.get("codes", [])) & valid
+        for nm, c in names:
+            if nm in text:
+                codes.add(c)
+                text = text.replace(nm, " ")
+        it["codes"] = sorted(codes)
+    return items
+
+
+def news_scores(items, hours=36):
+    """每支股票的新聞分數（越新的新聞權重越高，12 小時減半），回傳 code → (分數, 則數)。"""
+    now = pd.Timestamp.now(tz="Asia/Taipei")
+    score, cnt = {}, {}
+    for it in items:
+        if it.get("date") is None:
+            continue
+        age = (now - pd.Timestamp(it["date"]).tz_convert("Asia/Taipei")).total_seconds() / 3600
+        if age > hours:
+            continue
+        w = 0.5 ** (max(age, 0) / 12)
+        for c in it.get("codes", []):
+            score[c] = score.get(c, 0) + it.get("score", 0) * w
+            cnt[c] = cnt.get(c, 0) + 1
+    return {c: (max(-5.0, min(5.0, s)), cnt[c]) for c, s in score.items()}
+
+
+def pressure(ticker, code, inst_map, nscore, avg_vol):
+    """法人＋新聞合成買壓（正）／賣壓（負）分數，跟同事 Nick 的看板一樣。"""
+    i = inst_score(inst_map.get(ticker), avg_vol)
+    n, cnt = nscore.get(code, (0.0, 0))
+    return dict(total=round(i + n, 2), inst=round(i, 2), news=round(n, 2), n_news=cnt,
+                lots=(inst_map.get(ticker) or {}).get("net", np.nan) / 1000)
+
+
+def review(side, p):
+    """主管審核（同事 Tom 的邏輯）：法人＋新聞方向跟交易方向相反就標「審慎」。
+    side: 'long' 或 'short'；p: pressure() 的結果。回傳 (等級, 說明)"""
+    if p is None:
+        return "ok", ""
+    t = p["total"]
+    lots = p["lots"]
+    lots_txt = "" if pd.isna(lots) else f"法人{'買' if lots >= 0 else '賣'}超 {abs(lots):,.0f} 張"
+    if side == "long" and t <= -1:
+        return "warn", "⚠️ 審慎：" + "、".join(x for x in [lots_txt, "新聞偏利空" if p["news"] <= -1 else ""] if x) + "，跟做多方向相反"
+    if side == "short" and t >= 1:
+        return "warn", "⚠️ 審慎：" + "、".join(x for x in [lots_txt, "新聞偏利多" if p["news"] >= 1 else ""] if x) + "，跟做空方向相反"
+    if abs(t) >= 1:
+        who = "／".join(x for x in ["法人" if abs(p["inst"]) >= 0.5 else "", "新聞" if abs(p["news"]) >= 0.5 else ""] if x)
+        return "good", f"👍 {who or '法人／新聞'}方向一致" + (f"（{lots_txt}）" if lots_txt else "")
+    return "ok", lots_txt

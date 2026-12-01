@@ -32,10 +32,11 @@ def _stats(r):
     r = np.asarray(r, dtype=float)
     r = r[~np.isnan(r)]
     if len(r) == 0:
-        return dict(n=0, win=np.nan, avg=np.nan, avg_win=np.nan, avg_loss=np.nan, worst=np.nan)
+        return dict(n=0, win=np.nan, avg=np.nan, avg_win=np.nan, avg_loss=np.nan, worst=np.nan, lo95=np.nan)
     w, lo = r[r > 0], r[r <= 0]
+    se = r.std(ddof=1) / np.sqrt(len(r)) if len(r) > 1 else np.nan
     return dict(n=len(r), win=(r > 0).mean(), avg=r.mean(), avg_win=w.mean() if len(w) else 0.0,
-                avg_loss=lo.mean() if len(lo) else 0.0, worst=r.min())
+                avg_loss=lo.mean() if len(lo) else 0.0, worst=r.min(), lo95=r.mean() - 1.96 * se)
 
 
 def curve_stats(eq):
@@ -64,7 +65,7 @@ def _row(play, pool, sname, desc, how, tr, te, cs, **extra):
     return dict(玩法=play, 股票池=pool, 策略=sname, 說明=desc, 操作=how,
                 訓練筆數=tr["n"], 訓練勝率=tr["win"], 訓練每筆=tr["avg"],
                 驗證筆數=te["n"], 驗證勝率=te["win"], 驗證每筆=te["avg"],
-                平均賺=te["avg_win"], 平均賠=te["avg_loss"], 最慘一筆=te["worst"],
+                平均賺=te["avg_win"], 平均賠=te["avg_loss"], 最慘一筆=te["worst"], 驗證下限=te["lo95"],
                 驗證總報酬=cs["total"], 驗證最大回落=cs["mdd"], key=f"{play}｜{pool}｜{sname}", **extra)
 
 
@@ -350,6 +351,32 @@ def research_intraday(X, pool, cst, market):
     return rows, curves, split
 
 
+# ======================= 出手門檻（參考同事的風控） =======================
+# 同事的程式：期望值要超過門檻、而且「扣掉誤差」之後還是正的，才准下單。
+# 這裡一樣：驗證期平均每筆要 ≥ MIN_EDGE，而且 95% 信賴下限 > 0，才算「可信」。
+MIN_EDGE = 0.002   # 平均每筆至少賺 0.2%（扣完費用），不然價格差一點就沒了
+
+
+def grade(ch):
+    """strong：證據夠強；weak：有賺但可能是運氣，只觀察；no：不划算"""
+    if not (ch["訓練每筆"] > 0 and ch["驗證每筆"] > 0):
+        return "no"
+    if ch["驗證每筆"] >= MIN_EDGE and pd.notna(ch.get("驗證下限")) and ch["驗證下限"] > 0:
+        return "strong"
+    return "weak"
+
+
+def grade_of(ch):
+    """相容舊資料：還沒重新回測（沒有「驗證下限」）時，照以前的 worth 判斷。"""
+    if ch is None:
+        return "no"
+    if ch.get("grade"):
+        return ch["grade"]
+    if "驗證下限" in ch:
+        return grade(ch)
+    return "strong" if ch.get("worth") else "no"
+
+
 # ======================= 全部一起跑 =======================
 def run_all(market, daily, hourly, bench, cst, pools):
     """pools: {股票池名稱: [ticker, ...]}"""
@@ -382,7 +409,8 @@ def run_all(market, daily, hourly, bench, cst, pools):
         if ok.empty:
             continue
         best = ok.sort_values("訓練每筆", ascending=False).iloc[0]   # 只看訓練期，不偷看驗證期
-        champs[(play, pool)] = dict(best, worth=bool(best["訓練每筆"] > 0 and best["驗證每筆"] > 0))
+        champs[(play, pool)] = dict(best, worth=bool(best["訓練每筆"] > 0 and best["驗證每筆"] > 0),
+                                    grade=grade(best))
     b = bench["Close"].astype("float64")
     beq = b[b.index >= split] / b[b.index >= split].iloc[0]
     return dict(table=table, curves=curves, champs=champs, splits=splits, bench_curve=beq,
@@ -480,7 +508,7 @@ def rate_stocks(daily, pool_of, R, market, intraday_hits=None):
             row = tbl.loc[key]
             ch = champs.get((play, pool))
             good = (row["訓練筆數"] >= MIN_TRADES[play] and row["訓練每筆"] > 0 and row["驗證每筆"] > 0)
-            if ch is not None and ch["key"] == key and ch["worth"]:
+            if ch is not None and ch["key"] == key and grade_of(ch) == "strong":
                 hits.append((5, play, n, row))
             elif good:
                 hits.append((4, play, n, row))
@@ -495,7 +523,7 @@ def rate_stocks(daily, pool_of, R, market, intraday_hits=None):
             level = 2
         short = False
         ch = champs.get(("當沖做空", pool))
-        if ch is not None and ch["worth"] and intraday_hits.get(("當沖做空", t)):
+        if ch is not None and grade_of(ch) != "no" and intraday_hits.get(("當沖做空", t)):
             short = True
         out[t] = dict(level=level, hits=sorted(hits, key=lambda h: -h[0]), short=short)
     return out

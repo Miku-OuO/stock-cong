@@ -71,6 +71,12 @@ div[class*="st-key-btn"] button {opacity:0; cursor:pointer;}
 .badge {display:inline-block; border-radius:99px; padding:4px 12px; font-weight:700; font-size:.85rem;}
 .b-go {background:#dcf7cf; color:#2f7a12;} .b-rest {background:#fff1c9; color:#946400;}
 .b-no {background:#f1f1f1; color:#888;} .b-wait {background:#dde8ff; color:#2c4fb3;}
+.b-weak {background:#ffe6d5; color:#b2560d;}
+.rev {border-radius:12px; padding:7px 12px; margin-top:8px; font-size:.88rem; font-weight:700;}
+.rev.warn {background:#fff1e6; color:#b2560d;} .rev.good {background:#eaf8e2; color:#2f7a12;}
+.rev.ok {background:#f4f6f3; color:#6b756a;}
+.board {background:white; border-radius:16px; padding:10px 14px; box-shadow:0 2px 10px rgba(0,0,0,.05); font-size:.9rem;}
+.board div {display:flex; justify-content:space-between; gap:8px; padding:3px 0; border-bottom:1px dashed #eef1ec;}
 .play .st {font-size:.78rem; color:#7b857a; margin-top:8px;}
 
 .pick {background:white; border-radius:22px; padding:18px 20px; margin:12px 0 4px;
@@ -279,6 +285,17 @@ def mnews(market):
     return core.market_news(market)
 
 
+# 參考同事的做法：三大法人＋鉅亨網新聞（只有台股）
+@st.cache_data(ttl=60 * 30, show_spinner=False)
+def inst_data():
+    return core.get_institutional()
+
+
+@st.cache_data(ttl=60 * 20, show_spinner=False)
+def cnyes_items(_uni, key):
+    return core.tag_news(core.cnyes_news(), _uni)
+
+
 
 
 def pct(x, d=1):
@@ -322,8 +339,9 @@ def show_news(items, n=6):
     for it in items[:n]:
         flag = "🇹🇼" if it["lang"] == "zh" else "🌎"
         when = it["date"].strftime("%m/%d") if it["date"] else ""
-        st.markdown(f"{flag} [{it['title']}]({it['link']}) <small style='color:#999'>· {when}</small>",
-                    unsafe_allow_html=True)
+        src = f"{it['source']} · " if it.get("source") == "鉅亨網" else ""
+        st.markdown(f"{flag}{core.tone_icon(it.get('score', 0))} [{it['title']}]({it['link']}) "
+                    f"<small style='color:#999'>· {src}{when}</small>", unsafe_allow_html=True)
 
 
 # ======================= 上方 =======================
@@ -360,6 +378,34 @@ prefetch_other(market)
 
 NAMES, CODES = dict(zip(uni.ticker, uni.name)), dict(zip(uni.ticker, uni.code))
 
+if market == "台股":
+    INST, INST_DATES = inst_data()
+    CNYES = cnyes_items(uni, snap["built_at"])
+else:
+    INST, INST_DATES, CNYES = {}, {}, []
+NSCORE = core.news_scores(CNYES)
+
+
+def stock_news(t):
+    """個股新聞：鉅亨網（有提到這支）＋ Google 新聞，新的在前。"""
+    code = CODES.get(t, t)
+    items = [it for it in CNYES if code in it.get("codes", [])] + news(market, code, NAMES.get(t, ""))
+    return sorted(items, key=lambda it: it["date"].timestamp() if it.get("date") else 0, reverse=True)
+
+
+def press(t):
+    """法人＋新聞的買壓／賣壓。鉅亨網沒提到的股票，用它自己的 Google 新聞補。"""
+    code = CODES.get(t, t)
+    ns = NSCORE
+    if code not in ns:
+        ns = dict(ns, **core.news_scores([dict(it, codes=[code]) for it in news(market, code, NAMES.get(t, ""))]))
+    vol = daily[t]["Volume"].tail(20).mean() if t in daily else None
+    return core.pressure(t, code, INST, ns, vol)
+
+
+def lots(x):
+    return "—" if x is None or pd.isna(x) else f"{x / 1000:+,.0f} 張"
+
 
 def label(t):
     return f"{CODES.get(t, t)} {NAMES.get(t, '')}".strip()
@@ -383,7 +429,7 @@ pools = {p: list(uni.ticker[uni.pool == p]) for p in POOLS_HERE}
 st.markdown(f"""<div class='hero'><div class='bubble'>🌱</div>
 <h1>股市蔥蔥蔥</h1><p>每天幫你挑股票，賺多少、賠多少都老實說 🧅</p>
 <span class='chip'>{cfg['flag']} {market}</span><span class='chip'>📅 {last_day:%m/%d}</span>
-<span class='chip'>💰 {fee_label}</span>{"<span class='chip'>🟢 盤中・報價每分鐘自動更新</span>" if market_is_open(market) else ""}
+<span class='chip'>💰 {fee_label}</span>{"<span class='chip'>🟢 盤中・報價每分鐘自動更新</span>" if market_is_open(market) else ""}{f"<span class='chip'>🏦 法人 {max(INST_DATES.values())[5:]}</span>" if INST_DATES else ""}
 </div>""", unsafe_allow_html=True)
 
 
@@ -411,7 +457,8 @@ def status(ch, picks, state):
     """回傳 (徽章樣式, 徽章文字, 要顯示的股票)"""
     if ch is None:
         return "b-no", "沒有資料", []
-    if not ch["worth"]:
+    g = S.grade_of(ch)
+    if g == "no":
         return "b-no", "🛑 先不要", []
     if state == "pre_none":
         return "b-wait", "⏳ 等開盤", []
@@ -420,6 +467,8 @@ def status(ch, picks, state):
     ok = [p for p in picks if p["status"].startswith("✅")]
     if not ok:
         return "b-rest", "😴 今天休息", []
+    if g == "weak":
+        return "b-weak", f"👀 觀察 {len(ok)} 支", ok
     return "b-go", (f"✅ {len(ok)} 支，挑前 {S.TOP_N}" if len(ok) > S.TOP_N else f"✅ 有 {len(ok)} 支"), ok
 
 
@@ -436,15 +485,17 @@ def ratings_now():
     for play in ("當沖做多", "當沖做空"):        # 加上今天盤中的當沖訊號
         for pool_ in POOLS_HERE:
             ch, picks, state = todays(play, pool_)
-            if ch is None or not ch["worth"] or state != "open":
+            g = S.grade_of(ch)
+            if ch is None or g == "no" or state != "open":
                 continue
             for p in picks:
                 if p["status"].startswith("✅") and p["code"] in rates:
                     if play == "當沖做空":
                         rates[p["code"]]["short"] = True
                     else:
-                        rates[p["code"]]["level"] = 5
-                        rates[p["code"]]["hits"] = [(5, play, ch["策略"], ch)] + list(rates[p["code"]]["hits"])
+                        lv = 5 if g == "strong" else 4
+                        rates[p["code"]]["level"] = max(lv, rates[p["code"]]["level"])
+                        rates[p["code"]]["hits"] = [(lv, play, ch["策略"], ch)] + list(rates[p["code"]]["hits"])
     return rates
 
 
@@ -571,8 +622,12 @@ with tab1:
         st.markdown(f"""<div class='score'>
 <div><small>勝率</small><b>{winr(ch['驗證勝率'])}</b></div>
 <div><small>平均每次</small><b>{pct(ch['驗證每筆'], 2)}</b></div>
-<div><small>最慘一次</small><b>{pct(ch['最慘一筆'])}</b></div></div>""", unsafe_allow_html=True)
-        st.caption(f"規則：{ch['說明']}。以上是扣完費用、而且沒拿來挑方法的那段時間的真實成績。")
+<div><small>最慘一次</small><b>{pct(ch['最慘一筆'])}</b></div>
+<div><small>可信度</small><b>{ {"strong": "💪 夠", "weak": "🤔 不夠", "no": "🛑 —"}[S.grade_of(ch)] }</b></div></div>""", unsafe_allow_html=True)
+        lo = ch.get("驗證下限")
+        st.caption(f"規則：{ch['說明']}。以上是扣完費用、而且沒拿來挑方法的那段時間的真實成績。"
+                   f"「可信度」要平均每次賺 {S.MIN_EDGE*100:.1f}% 以上，而且扣掉運氣成分"
+                   + (f"（95% 信賴下限 {pct(lo, 2)}）" if lo is not None and pd.notna(lo) else "") + "還是賺。")
 
     if play == "當沖做空":
         st.markdown("<div class='note'>🔻 放空要先開通當沖資格；"
@@ -592,6 +647,9 @@ with tab1:
         st.markdown("<div class='empty'><div class='big'>⏳</div><b>還沒開盤</b>"
                     "<p>這個方法要看開盤後第一個小時，開盤一小時後再來看看。</p></div>", unsafe_allow_html=True)
     else:
+        if ch is not None and S.grade_of(ch) == "weak":
+            st.markdown("<div class='note'>👀 這個方法驗證期有賺，但次數或幅度不夠，可能只是運氣好。"
+                        "建議只看不做，或用很小的錢試。</div>", unsafe_allow_html=True)
         if cls == "b-wait":
             st.markdown("<div class='note'>⏳ 這些是盤前候選，開盤時再看是否符合條件。</div>", unsafe_allow_html=True)
         elif play.startswith("當沖") and not intraday_open and last_day == today:
@@ -621,7 +679,13 @@ with tab1:
         if len(show) > S.TOP_N:
             st.caption(f"今天有 {len(show)} 支符合條件。回測時每天只做{('跳空最大' if play.startswith('當沖') else '分數最高')}的前 "
                        f"{S.TOP_N} 支、各用 20% 資金，所以這裡也只列前 {S.TOP_N} 支。")
+        # 主管審核（同事 Tom 的做法）：法人／新聞方向跟交易方向相反 → 標「審慎」、排到後面
+        reviewed = []
         for p in top:
+            lvl_, why_ = core.review("short" if is_short else "long", press(p["code"]))
+            reviewed.append((p, lvl_, why_))
+        reviewed.sort(key=lambda x: x[1] == "warn")
+        for p, lvl_, why_ in reviewed:
             t = p["code"]
             df = daily[t]
             r = df.iloc[-1]
@@ -643,17 +707,42 @@ with tab1:
 <h3>{"🔻" if is_short else "🟢"} {label(t)}</h3>
 <div class='why'>💡 {ch['說明']}</div>
 <div class='how'>👉 {ch['操作']}{stop}</div>
+{f"<div class='rev {lvl_}'>{why_}</div>" if why_ else ""}
 <div class='mini'>{price_line(t, qs)}<br>成交量是平常的 {r.VolRatio:.1f} 倍 · 每支最多放 20% 資金</div>
 {pos}{short_stop}</div>""", unsafe_allow_html=True)
             st.plotly_chart(kchart(df, live=qs.get(t)), width="stretch", key=f"k_{play}_{t}", config=PLOT_CFG)
             with st.expander("📰 相關新聞"):
-                show_news(news(market, CODES.get(t, t), NAMES.get(t, "")))
+                show_news(stock_news(t))
         if len(show) > S.TOP_N:
             with st.expander(f"👀 看其他 {len(show) - S.TOP_N} 支（排名比較後面，回測時不會做）"):
                 st.markdown("、".join(label(p["code"]) for p in show[S.TOP_N:]))
 
+    if market == "台股" and (INST or NSCORE):
+        with st.expander("📣 法人＋新聞熱度榜"):
+            rows_ = []
+            for t in daily:
+                if t not in INST and CODES.get(t, t) not in NSCORE:
+                    continue
+                pr = core.pressure(t, CODES.get(t, t), INST, NSCORE, daily[t]["Volume"].tail(20).mean())
+                if abs(pr["total"]) >= 1:
+                    rows_.append((t, pr))
+            buy = sorted([x for x in rows_ if x[1]["total"] > 0], key=lambda x: -x[1]["total"])[:8]
+            sell = sorted([x for x in rows_ if x[1]["total"] < 0], key=lambda x: x[1]["total"])[:8]
+
+            def _board(title, xs):
+                body = "".join(f"<div><span>{label(t)}</span><span>{lots(INST.get(t, {}).get('net'))}"
+                               f"{'　📰' + str(pr['n_news']) if pr['n_news'] else ''}　<b>{pr['total']:+.1f}</b></span></div>"
+                               for t, pr in xs) or "<div>今天沒有</div>"
+                return f"<div class='board'><b>{title}</b>{body}</div>"
+            c1, c2 = st.columns(2)
+            c1.markdown(_board("🔺 買壓大", buy), unsafe_allow_html=True)
+            c2.markdown(_board("🔻 賣壓大", sell), unsafe_allow_html=True)
+            st.caption("分數＝三大法人買賣超（占平常成交量的比例）＋最近 36 小時新聞的利多利空。"
+                       f"法人資料日期：{'、'.join(f'{k} {v}' for k, v in INST_DATES.items()) or '抓不到'}。"
+                       "這只是今天的籌碼和新聞方向，沒有回測過，不能單獨拿來買賣。")
+
     with st.expander(f"📰 今天的{market}市場新聞"):
-        show_news(mnews(market), 12)
+        show_news((CNYES[:6] if market == "台股" else []) + mnews(market), 14)
 
 # ======================= 搜尋 =======================
 with tab2:
@@ -679,8 +768,21 @@ with tab2:
                                     format_func=lambda x: {60: "3 個月", 120: "半年", 250: "1 年"}[x], key="sd") or 120
         st.plotly_chart(kchart(df, days, 300, live=qs.get(t)), width="stretch", config=PLOT_CFG, key="search_chart")
         st.caption("、".join(core.reasons(df)))
+        if market == "台股":
+            ins = INST.get(t)
+            if ins:
+                st.markdown(f"""<div class='score'>
+<div><small>外資</small><b>{lots(ins['foreign'])}</b></div>
+<div><small>投信</small><b>{lots(ins['trust'])}</b></div>
+<div><small>自營商</small><b>{lots(ins['dealer'])}</b></div>
+<div><small>三大法人</small><b>{lots(ins['net'])}</b></div></div>""", unsafe_allow_html=True)
+            else:
+                st.caption("🏦 這支今天沒有三大法人資料（ETF 有些沒有，或還沒公布，通常下午 4 點後才有）。")
+            pr = press(t)
+            mood = "🔺 偏買壓" if pr["total"] >= 1 else "🔻 偏賣壓" if pr["total"] <= -1 else "▫️ 中性"
+            st.markdown(f"**法人＋新聞：** {mood}（{pr['total']:+.1f} 分：法人 {pr['inst']:+.1f}、新聞 {pr['news']:+.1f}）")
         with st.expander("📰 相關新聞"):
-            show_news(news(market, CODES.get(t, t), NAMES.get(t, "")))
+            show_news(stock_news(t))
 
 # ======================= 自選 =======================
 with tab3:
@@ -773,6 +875,12 @@ with tab5:
 - **5 級 🌟 值得注意**：今天出現某種玩法「目前最好的方法」的訊號，而且回測扣完費用有賺。
 - **4 級 👍 有訊號**：出現其他回測有賺的訊號。
 - **1～3 級**：今天沒有訊號，只是描述股價在均線上面或下面，**沒有回測，不算推薦**。
+
+#### 💪 可信度是什麼？
+驗證期有賺，不代表方法真的有效，也可能只是剛好運氣好。這裡借用專業交易的做法：平均每次要賺 0.2% 以上，而且把「運氣」的誤差扣掉以後（95% 信賴下限）還是賺錢，才標「💪 夠」、顯示 ✅。不夠的標「👀 觀察」，只看不做。
+
+#### 🏦 三大法人＋新聞
+外資、投信、自營商這三種大戶，每天收盤後證交所會公布他們買超（買比賣多）或賣超了多少張。新聞會用關鍵字粗略分成 🔺 利多、🔻 利空。推薦的股票如果是做多、但法人在大賣或新聞偏利空，會標「⚠️ 審慎」並排到後面；做空則相反。
 
 #### 📊 看 K 線
 紅色是漲、綠色是跌，黃線是月線（過去 20 天的平均價）。股價在月線上面，代表最近買的人大多是賺的。
