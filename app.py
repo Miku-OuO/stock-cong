@@ -418,7 +418,9 @@ def status(ch, picks, state):
     if state == "pre":
         return "b-wait", f"⏳ 候選 {len(picks)} 支", picks
     ok = [p for p in picks if p["status"].startswith("✅")]
-    return ("b-go", f"✅ 有 {len(ok)} 支", ok) if ok else ("b-rest", "😴 今天休息", [])
+    if not ok:
+        return "b-rest", "😴 今天休息", []
+    return "b-go", (f"✅ {len(ok)} 支，挑前 {S.TOP_N}" if len(ok) > S.TOP_N else f"✅ 有 {len(ok)} 支"), ok
 
 
 # ---------- 推薦程度 ----------
@@ -589,21 +591,53 @@ with tab1:
         if ch is not None and min(ch["訓練每筆"], ch["驗證每筆"]) < THIN:
             st.markdown("<div class='note'>🤏 這個方法賺得很薄，價格差一點就沒了，請小量。</div>", unsafe_allow_html=True)
         is_short = play == "當沖做空"
-        qs = quotes([p["code"] for p in show[:S.TOP_N]])
-        for p in show[:S.TOP_N]:
+        top = show[:S.TOP_N]
+        qs = quotes([p["code"] for p in top])
+
+        def pnl(p):
+            q = qs.get(p["code"])
+            if not p.get("entry") or not q:
+                return None
+            r = q["price"] / p["entry"] - 1
+            return -r if is_short else r
+
+        if play.startswith("當沖") and cls == "b-go":
+            vals = [v for v in (pnl(p) for p in top) if v is not None]
+            if vals:
+                avg = sum(vals) / len(vals)
+                st.markdown(f"<div class='score'><div><small>今天這 {len(vals)} 支到目前為止（還沒扣費用）</small>"
+                            f"<b class='{'up' if avg >= 0 else 'down'}' style='font-size:1.4rem'>"
+                            f"{'賺' if avg >= 0 else '賠'} {abs(avg)*100:.2f}%</b>"
+                            f"<small>{'放空：股價比進場價低才是賺' if is_short else '做多：股價比進場價高才是賺'}</small></div></div>",
+                            unsafe_allow_html=True)
+        if len(show) > S.TOP_N:
+            st.caption(f"今天有 {len(show)} 支符合條件。回測時每天只做{('跳空最大' if play.startswith('當沖') else '分數最高')}的前 "
+                       f"{S.TOP_N} 支、各用 20% 資金，所以這裡也只列前 {S.TOP_N} 支。")
+        for p in top:
             t = p["code"]
             df = daily[t]
             r = df.iloc[-1]
             stop = f"　跌破 {r.Close * (1 - ch['停損']):.2f} 就停損" if play == "波段" else ""
+            v = pnl(p) if play.startswith("當沖") else None
+            pos = ""
+            if v is not None:
+                when = "9:00 開盤" if p.get("entry_at") == "09" else "10:00"
+                pos = (f"<div class='mini'>📍 進場價 {p['entry']:.2f}（{when}{'放空' if is_short else '買進'}）→ 現在 "
+                       f"{qs[t]['price']:.2f}，這筆目前 " + ("持平" if abs(v) < 0.0005 else
+                       f"<span class='{'up' if v > 0 else 'down'}'>{'賺' if v > 0 else '賠'} {abs(v)*100:.2f}%</span>")
+                       + "</div>")
             st.markdown(f"""<div class='pick {"short" if is_short else ""}'>
 <h3>{"🔻" if is_short else "🟢"} {label(t)}</h3>
 <div class='why'>💡 {ch['說明']}</div>
 <div class='how'>👉 {ch['操作']}{stop}</div>
 <div class='mini'>{price_line(t, qs)}<br>成交量是平常的 {r.VolRatio:.1f} 倍 · 每支最多放 20% 資金</div>
-</div>""", unsafe_allow_html=True)
+{pos}</div>""", unsafe_allow_html=True)
             st.plotly_chart(kchart(df, live=qs.get(t)), width="stretch", key=f"k_{play}_{t}", config=PLOT_CFG)
             with st.expander("📰 相關新聞"):
                 show_news(news(market, CODES.get(t, t), NAMES.get(t, "")))
+        if len(show) > S.TOP_N:
+            with st.expander(f"👀 看其他 {len(show) - S.TOP_N} 支（排名比較後面，回測時不會做）"):
+                st.markdown("、".join(label(p["code"]) for p in show[S.TOP_N:]))
 
     with st.expander(f"📰 今天的{market}市場新聞"):
         show_news(mnews(market), 12)

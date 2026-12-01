@@ -420,9 +420,11 @@ def today_intraday(hourly_recent, daily, play, champ, codes, today):
             if not pre_ok:
                 continue
             ok = bool(rule["cond"](xs).fillna(False).iloc[0])
+            entry = x.o9 if rule["entry"] == "09" else x.b10
             out.append(dict(code=x.code, score=abs(x.gap), gap=x.gap, h1=x.h1,
+                            entry=float(entry) if pd.notna(entry) else None, entry_at=rule["entry"],
                             status="✅ 符合條件" if ok else "❌ 今天不符合"))
-        out = [p for p in out if p["status"].startswith("✅")] + \
+        out = sorted([p for p in out if p["status"].startswith("✅")], key=lambda p: -p["score"]) + \
               ([p for p in out if not p["status"].startswith("✅")] if rule["pre"] is not None else [])
         return out, "open"
     # 還沒開盤：只能列出昨天就符合前提的候選
