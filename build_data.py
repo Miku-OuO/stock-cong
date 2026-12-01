@@ -58,6 +58,15 @@ def cost_options(market):
     return {f"{x}%": S.costs_for("美股", us_fee=x / 100) for x in core.US_FEE_OPTIONS}
 
 
+def previous_last_day(market):
+    path = f"data/{'tw' if market == '台股' else 'us'}.pkl.gz"
+    try:
+        with gzip.open(path, "rb") as f:
+            return pickle.load(f)["last_day"]
+    except Exception:
+        return None
+
+
 def build(market):
     t0 = time.time()
     cfg = core.MARKETS[market]
@@ -66,6 +75,13 @@ def build(market):
     if market == "台股":
         attach_inst(daily)
     bench = daily[cfg["bench"]] if (uni.ticker == cfg["bench"]).any() else daily.pop(cfg["bench"])
+    # 防呆：Yahoo 偶爾會少給最新一天（尤其是大盤基準），這時新資料反而比上一版舊，就不要覆蓋
+    newest = max(df.index[-1] for df in daily.values())
+    prev = previous_last_day(market)
+    if bench.index[-1] < newest or (prev is not None and bench.index[-1] < prev):
+        print(f"[{market}] 資料不完整：基準只到 {bench.index[-1]:%Y-%m-%d}，個股最新 {newest:%Y-%m-%d}"
+              + (f"，上一版是 {prev:%Y-%m-%d}" if prev is not None else "") + "。這次不更新，保留上一版。", flush=True)
+        return
     hot = core.hot_tickers(uni, market)
     hourly = core.load_hourly(hot, cfg["tz"])
     recent = core.load_hourly(hot, cfg["tz"], period="5d")
