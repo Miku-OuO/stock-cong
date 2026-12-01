@@ -75,6 +75,20 @@ div[class*="st-key-btn"] button {opacity:0; cursor:pointer;}
 .rev {border-radius:12px; padding:7px 12px; margin-top:8px; font-size:.88rem; font-weight:700;}
 .rev.warn {background:#fff1e6; color:#b2560d;} .rev.good {background:#eaf8e2; color:#2f7a12;}
 .rev.ok {background:#f4f6f3; color:#6b756a;}
+.staff {display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin:.4rem 0 1rem;}
+@media (max-width:640px){ .staff{grid-template-columns:repeat(2,1fr);} }
+.mate {background:white; border-radius:18px; padding:12px 12px 10px; box-shadow:0 4px 16px rgba(0,0,0,.06); border-top:5px solid var(--c);}
+.mate .hd {display:flex; align-items:center; gap:8px;}
+.mate .av {width:34px; height:34px; border-radius:50%; background:var(--c); display:flex; align-items:center; justify-content:center; font-size:1.1rem;}
+.mate .nm {font-weight:900; color:#2d3b2a; line-height:1.1;} .mate .rl {font-size:.72rem; color:#8a948a;}
+.mate .sy {font-size:.82rem; color:#4b5a48; margin-top:8px; line-height:1.45;}
+.prop2 {background:white; border-radius:18px; padding:14px 16px; margin:10px 0; box-shadow:0 4px 16px rgba(0,0,0,.06);
+        border-left:7px solid #7ed957;}
+.prop2.blocked {border-left-color:#c9c9c9; opacity:.85;} .prop2.caution {border-left-color:#ffb46b;}
+.prop2 h4 {margin:0 0 4px; font-weight:900; color:#2d3b2a;}
+.prop2 .two {display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px; font-size:.84rem;}
+@media (max-width:640px){ .prop2 .two{grid-template-columns:1fr;} }
+.prop2 .two > div {background:#f7faf5; border-radius:12px; padding:8px 10px;}
 .board {background:white; border-radius:16px; padding:10px 14px; box-shadow:0 2px 10px rgba(0,0,0,.05); font-size:.9rem;}
 .board div {display:flex; justify-content:space-between; gap:8px; padding:3px 0; border-bottom:1px dashed #eef1ec;}
 .play .st {font-size:.78rem; color:#7b857a; margin-top:8px;}
@@ -372,6 +386,7 @@ except Exception as e:
     st.error(f"😵 抓資料失敗：{e}。等一下再重新整理看看。")
     st.stop()
 uni, daily, bench, hot = snap["uni"], snap["daily"], snap["bench"], snap["hot"]
+S.set_market(bench)          # 「＋大盤多頭」的方法要知道大盤現在是不是多頭
 hot_set = set(hot)
 recent = get_recent(market, snap)
 prefetch_other(market)
@@ -584,8 +599,8 @@ def _auto_refresh():
 
 _auto_refresh()
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs(["🌱 今日推薦", "🔍 搜尋", "⭐ 自選", "🏆 成績單", "💡 小教室"],
-                                        key="main_tab", on_change="rerun")
+tab1, tabO, tab2, tab3, tab4, tab5 = st.tabs(["🌱 今日推薦", "🏢 辦公室", "🔍 搜尋", "⭐ 自選", "🏆 成績單", "💡 小教室"],
+                                              key="main_tab", on_change="rerun")
 
 # ======================= 今日推薦 =======================
 with tab1:
@@ -744,6 +759,108 @@ with tab1:
     with st.expander(f"📰 今天的{market}市場新聞"):
         show_news((CNYES[:6] if market == "台股" else []) + mnews(market), 14)
 
+# ======================= 辦公室（參考同事的虛擬辦公室） =======================
+SWING_SLOTS = 5
+
+
+def office_proposals():
+    """跟本機辦公室同一套流程：Mike 依每種玩法的冠軍方法提案 → Ben 風控 → Tom 審核。"""
+    props = []
+    for play in S.PLAYS:
+        for pool_ in POOLS_HERE:
+            ch, picks, state = todays(play, pool_)
+            g = S.grade_of(ch)
+            if ch is None or g == "no":
+                continue
+            ok = [p for p in picks if p["status"].startswith(("✅", "⏳"))][:S.TOP_N]
+            for p in ok:
+                side = "short" if play == "當沖做空" else "long"
+                pr = press(p["code"])
+                lvl, why = core.review(side, pr)
+                props.append(dict(play=play, pool=pool_, ch=ch, grade=g, t=p["code"], pre=p["status"].startswith("⏳"),
+                                  side=side, lvl=lvl, why=why))
+    order = {"strong": 0, "weak": 1}
+    props.sort(key=lambda x: (order[x["grade"]], x["lvl"] == "warn"))
+    used = 0
+    for x in props:                                   # Ben：可信度、格子
+        notes = [("✓ " if v else "✗ ") + k for k, v in S.checks(x["ch"])]
+        if x["grade"] != "strong":
+            x["ben"], x["ben_why"] = False, "可信度不夠（可能只是運氣好），只觀察不下單"
+        elif x["play"] == "波段" and used >= SWING_SLOTS:
+            x["ben"], x["ben_why"] = False, f"波段 {SWING_SLOTS} 格已滿"
+        else:
+            x["ben"], x["ben_why"] = True, "方法通過全部可信度檢查"
+            used += x["play"] == "波段"
+        x["ben_notes"] = notes
+        if not x["ben"]:                              # Tom
+            x["tom"], x["tom_notes"] = "退回", ["風控沒過，不送老闆。"]
+        else:
+            x["tom"] = "審慎" if x["lvl"] == "warn" else "建議核准"
+            x["tom_notes"] = [x["why"]] if x["why"] else []
+            if S.MKT["up"] is not None and len(S.MKT["up"]) and not bool(S.MKT["up"].iloc[-1]) and x["side"] == "long":
+                x["tom_notes"].append("大盤在 50 日均線之下，做多要更小心。")
+    return props
+
+
+with tabO:
+    props = office_proposals()
+    strong_champs = [(k, ch) for k, ch in champs.items() if S.grade_of(ch) == "strong"]
+    n_ok = sum(1 for x in props if x["ben"])
+    n_block = len(props) - n_ok
+    n_warn = sum(1 for x in props if x["ben"] and x["tom"] == "審慎")
+    mkt = S.MKT["up"]
+    mkt_txt = "—" if mkt is None or not len(mkt) else ("多頭（在 50 日線上）" if bool(mkt.iloc[-1]) else "偏空（在 50 日線下）")
+    buy_top = sell_top = "—"
+    if market == "台股" and (INST or NSCORE):
+        prs = [(t, core.pressure(t, CODES.get(t, t), INST, NSCORE, daily[t]["Volume"].tail(20).mean()))
+               for t in daily if t in INST or CODES.get(t, t) in NSCORE]
+        buy_top = "、".join(NAMES.get(t, t) for t, p in sorted(prs, key=lambda x: -x[1]["total"])[:2] if p["total"] >= 1) or "—"
+        sell_top = "、".join(NAMES.get(t, t) for t, p in sorted(prs, key=lambda x: x[1]["total"])[:2] if p["total"] <= -1) or "—"
+    by_play = {}
+    for x in props:
+        by_play[x["play"]] = by_play.get(x["play"], 0) + 1
+    STAFF = [
+        ("Jeff", "📡", "行情讀取", "#7fd8ff",
+         f"股價更新到 {last_day:%m/%d}，共 {len(daily)} 支。" + (f"三大法人：{'、'.join(f'{k} {v[5:]}' for k, v in INST_DATES.items())}。"
+                                                            if INST_DATES else ("美股沒有三大法人。" if market == "美股" else "法人資料還抓不到。"))),
+        ("Nick", "📰", "新聞情報", "#ffb46b",
+         (f"鉅亨網 {len(CNYES)} 則新聞。買壓大：{buy_top}；賣壓大：{sell_top}。" if market == "台股" else "整理美股新聞（Google 新聞）。")),
+        ("Mike", "📈", "核心交易", "#7ed957",
+         (f"今天提了 {len(props)} 張單：" + "、".join(f"{k} {v}" for k, v in by_play.items()) + "。") if props else "今天沒有訊號，休息。"),
+        ("Ben", "🛡️", "風控", "#ff8fab", f"通過 {n_ok} 張、退回 {n_block} 張。只放行通過全部 4 項可信度檢查的方法。"),
+        ("Tom", "🧑‍💼", "主管審核", "#ffd45c", f"建議核准 {n_ok - n_warn} 張、審慎 {n_warn} 張。大盤：{mkt_txt}。"),
+        ("Allen", "📒", "紀錄", "#b98cff", f"目前可信的方法 {len(strong_champs)} 組（{fee_label}）。"
+         + ("、".join(f"{k[0]}・{k[1]}" for k, _ in strong_champs[:3]) + "。" if strong_champs else "")),
+    ]
+    st.markdown("<div class='sec'>🏢 股市蔥蔥蔥辦公室</div>", unsafe_allow_html=True)
+    st.markdown("<div class='staff'>" + "".join(
+        f"<div class='mate' style='--c:{c}'><div class='hd'><div class='av'>{e}</div><div><div class='nm'>{n}</div>"
+        f"<div class='rl'>{r}</div></div></div><div class='sy'>{txt}</div></div>" for n, e, r, c, txt in STAFF) + "</div>",
+        unsafe_allow_html=True)
+
+    st.markdown("<div class='sec'>📋 今天的提案</div>", unsafe_allow_html=True)
+    if not props:
+        st.markdown("<div class='empty'><div class='big'>😴</div><b>今天沒有提案</b><p>沒有可信的訊號就不出手。</p></div>",
+                    unsafe_allow_html=True)
+    show_blocked = st.toggle("也顯示被 Ben 退回的提案", value=False, key="off_blocked")
+    for x in props:
+        if not x["ben"] and not show_blocked:
+            continue
+        t, ch = x["t"], x["ch"]
+        cls_ = "blocked" if not x["ben"] else ("caution" if x["tom"] == "審慎" else "")
+        badge = ("<span class='badge b-go'>✅ 建議核准</span>" if x["tom"] == "建議核准" else
+                 "<span class='badge b-weak'>⚠️ 審慎</span>" if x["tom"] == "審慎" else "<span class='badge b-no'>🛑 退回</span>")
+        st.markdown(f"""<div class='prop2 {cls_}'>
+<h4>{PLAY_INFO[x['play']][0]} {label(t)} {badge}</h4>
+<div style='font-size:.85rem;color:#6b756a'>{x['play']}・{POOL_LABEL[x['pool']]}・{ch['策略']}{'（盤前候選，開盤再確認）' if x['pre'] else ''}</div>
+<div style='margin-top:6px'>👉 {ch['操作']}</div>
+<div class='two'><div><b>🛡️ Ben：</b>{x['ben_why']}<br><small>{'<br>'.join(x['ben_notes'])}</small></div>
+<div><b>🧑‍💼 Tom：</b>{x['tom']}<br><small>{'<br>'.join(x['tom_notes']) or '方向沒有衝突。'}</small></div></div>
+<div class='mini'>這個方法過去：{int(ch['驗證筆數'])} 筆、勝率 {winr(ch['驗證勝率'])}、平均每次 {pct(ch['驗證每筆'], 2)}、最慘一次 {pct(ch['最慘一筆'])}</div>
+</div>""", unsafe_allow_html=True)
+    st.caption("這裡只顯示今天辦公室會怎麼判斷。想要模擬下單、盤中每 2 秒的行情、看 3D 辦公室，"
+               "請用電腦上的「股市蔥蔥蔥辦公室」（本機版）。")
+
 # ======================= 搜尋 =======================
 with tab2:
     opts = [t for t in uni.ticker if t in daily]
@@ -878,6 +995,15 @@ with tab5:
 
 #### 💪 可信度是什麼？
 驗證期有賺，不代表方法真的有效，也可能只是剛好運氣好。這裡借用專業交易的做法：平均每次要賺 0.2% 以上，而且把「運氣」的誤差扣掉以後（95% 信賴下限）還是賺錢，才標「💪 夠」、顯示 ✅。不夠的標「👀 觀察」，只看不做。
+
+#### 🔬 方法從哪裡來？
+你原本的方法，加上同事「虛擬辦公室」實驗室的方法（三日急跌反彈、爆量突破 20 日高、RSI2 回檔、跳空回補…），再各加「＋大盤多頭」「＋法人買超」的版本，全部用同一套標準回測：
+- **用訓練期的穩定度挑冠軍**，不是挑平均賺最多的（那種常常是靠幾次運氣）。
+- **避免倖存者偏差**：「熱門股」是用今天的成交金額排的，今天最熱門的多半是過去漲最多的，拿它們回測會好看得不真實。所以回測時改用「當時」的成交金額分組。
+- **法人過濾只用在波段**：法人資料收盤後才公布，隔日沖收盤前就要買，來不及用。
+
+#### 🏢 辦公室是什麼？
+參考同事的虛擬辦公室：Jeff 抓資料、Nick 看新聞、Mike 提案、Ben 風控、Tom 審核、Allen 記錄。雲端這裡顯示今天辦公室會怎麼判斷；想模擬下單、看盤中每 2 秒行情，用電腦上的本機版。
 
 #### 🏦 三大法人＋新聞
 外資、投信、自營商這三種大戶，每天收盤後證交所會公布他們買超（買比賣多）或賣超了多少張。新聞會用關鍵字粗略分成 🔺 利多、🔻 利空。推薦的股票如果是做多、但法人在大賣或新聞偏利空，會標「⚠️ 審慎」並排到後面；做空則相反。

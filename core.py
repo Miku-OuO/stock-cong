@@ -399,44 +399,46 @@ def _tw_date(s):
     return s
 
 
-def get_institutional():
-    """台股三大法人買賣超（最近一個交易日）。
-    回傳 (dict ticker → dict(net, foreign, trust, dealer) 單位：股, {"上市": 日期, "上櫃": 日期})"""
-    out, dates = {}, {}
-    # 上市：證交所 T86
-    try:
-        r = requests.get("https://www.twse.com.tw/rwd/zh/fund/T86?selectType=ALLBUT0999&response=json",
-                         headers=UA, timeout=20)
-        r.raise_for_status()
-        d = r.json()
-        if d.get("stat") == "OK":
-            f = d["fields"]
+def _t86(date_str=None):
+    """證交所上市三大法人。date_str：'20261201'，不給就是今天。抓不到回傳 (None, None)。"""
+    url = "https://www.twse.com.tw/rwd/zh/fund/T86?selectType=ALLBUT0999&response=json"
+    if date_str:
+        url += f"&date={date_str}"
+    r = requests.get(url, headers=UA, timeout=20)
+    r.raise_for_status()
+    d = r.json()
+    if d.get("stat") != "OK" or not d.get("data"):
+        return None, None
+    f = d["fields"]
 
-            def col(*keys):
-                for i, name in enumerate(f):
-                    if all(k in name for k in keys):
-                        return i
-                return None
-            i_for = col("外陸資買賣超股數", "不含外資自營商")
-            i_trust = col("投信買賣超股數")
-            i_dealer = f.index("自營商買賣超股數") if "自營商買賣超股數" in f else None
-            i_net = len(f) - 1
-            for row in d["data"]:
-                code = row[0].strip()
-                if re.fullmatch(r"[1-9]\d{3}", code):
-                    g = lambda i: _num(row[i]) if i is not None else np.nan
-                    out[code + ".TW"] = dict(net=g(i_net), foreign=g(i_for), trust=g(i_trust), dealer=g(i_dealer))
-            dates["上市"] = _tw_date(d.get("date", ""))
-    except Exception:
-        pass
-    # 上櫃：櫃買中心 OpenAPI
-    try:
+    def col(*keys):
+        for i, name in enumerate(f):
+            if all(k in name for k in keys):
+                return i
+        return None
+    i_for = col("外陸資買賣超股數", "不含外資自營商")
+    i_trust = col("投信買賣超股數")
+    i_dealer = f.index("自營商買賣超股數") if "自營商買賣超股數" in f else None
+    i_net = len(f) - 1
+    out = {}
+    for row in d["data"]:
+        code = row[0].strip()
+        if re.fullmatch(r"[1-9]\d{3}|00\d{2,4}[A-Z]?", code):
+            g = lambda i: _num(row[i]) if i is not None else np.nan
+            out[code + ".TW"] = dict(net=g(i_net), foreign=g(i_for), trust=g(i_trust), dealer=g(i_dealer))
+    return out, _tw_date(d.get("date", date_str or ""))
+
+
+def _tpex_day(date=None):
+    """櫃買中心上櫃三大法人。date：pd.Timestamp；不給就用 OpenAPI 的最新一天。"""
+    out = {}
+    if date is None:
         r = requests.get("https://www.tpex.org.tw/openapi/v1/tpex_3insti_daily_trading", headers=UA, timeout=20)
         r.raise_for_status()
         rows = r.json()
         for x in rows:
             code = str(x.get("SecuritiesCompanyCode", "")).strip()
-            if not re.fullmatch(r"[1-9]\d{3}", code):
+            if not re.fullmatch(r"[1-9]\d{3}|00\d{2,4}[A-Z]?", code):
                 continue
             k = {key.replace(" ", ""): v for key, v in x.items()}
             out[code + ".TWO"] = dict(
@@ -444,12 +446,45 @@ def get_institutional():
                 foreign=_num(k.get("ForeignInvestorsIncludeMainlandAreaInvestors-Difference")),
                 trust=_num(k.get("SecuritiesInvestmentTrustCompanies-Difference")),
                 dealer=_num(k.get("Dealers-Difference")))
-        if rows:
-            dates["上櫃"] = _tw_date(rows[0].get("Date", ""))
+        return out, (_tw_date(rows[0].get("Date", "")) if rows else None)
+    url = ("https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?type=Daily&sect=EW&response=json&date="
+           + date.strftime("%Y/%m/%d"))
+    js = requests.get(url, headers=UA, timeout=20).json()
+    for t in js.get("tables", []):
+        for r in t.get("data", []):
+            try:   # 欄位：外資(含陸資)合計 10、投信 13、自營商合計 22、三大法人合計 23
+                out[r[0].strip() + ".TWO"] = dict(foreign=_num(r[10]), trust=_num(r[13]), dealer=_num(r[22]),
+                                                   net=_num(r[23]))
+            except (IndexError, AttributeError):
+                pass
+    return out, (date.strftime("%Y/%m/%d") if out else None)
+
+
+def get_institutional():
+    """台股三大法人買賣超（最近一個「已公布」的交易日；今天的要下午 3～4 點後才有）。
+    回傳 (dict ticker → dict(net, foreign, trust, dealer) 單位：股, {"上市": 日期, "上櫃": 日期})"""
+    out, dates = {}, {}
+    today = pd.Timestamp.now(tz="Asia/Taipei").tz_localize(None).normalize()
+    for back in range(0, 8):                       # 今天還沒公布 → 往前找最近一天
+        d = today - pd.Timedelta(days=back)
+        if d.weekday() >= 5:
+            continue
+        try:
+            got, dt = _t86(d.strftime("%Y%m%d"))
+        except Exception:
+            break                                  # 連不上就不要一直試
+        if got:
+            out.update(got)
+            dates["上市"] = dt
+            break
+    try:
+        got, dt = _tpex_day()
+        if got:
+            out.update(got)
+            dates["上櫃"] = dt
     except Exception:
         pass
     return out, dates
-
 
 def inst_score(inst, avg_vol):
     """法人買賣超占平常成交量的比例 → -3～+3 分（同事的算法：買超 5% 的量就算 +1 分）。"""

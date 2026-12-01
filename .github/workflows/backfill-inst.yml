@@ -1,0 +1,57 @@
+name: 補抓三大法人歷史
+
+# 只要手動跑一次（Actions 頁面 →「補抓三大法人歷史」→ Run workflow）。
+# 會把上市＋上櫃大約 5 年、每天的三大法人買賣超抓下來，之後每日更新會自己補最新的。
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "往回補幾個平日（1300 ≈ 5 年）"
+        default: "1300"
+      minutes:
+        description: "最多跑幾分鐘（中途停掉的話，下次會接著補）"
+        default: "300"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-data          # 跟每日更新排隊，不會同時寫 data 分支
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 安裝套件
+        run: pip install -r requirements.txt
+
+      - name: 取回上次的資料
+        run: git checkout origin/data -- data 2>/dev/null || mkdir -p data
+
+      - name: 補抓三大法人
+        run: python build_inst.py --days "${{ github.event.inputs.days }}" --minutes "${{ github.event.inputs.minutes }}"
+
+      - name: 存到 data 分支
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp -r data /tmp/newdata
+          git checkout --orphan data-new
+          git rm -rf --cached . > /dev/null
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -r /tmp/newdata ./data
+          git add data
+          git commit -m "三大法人歷史 $(date -u +%F_%H%M)"
+          git push -f origin data-new:data

@@ -2,7 +2,7 @@ name: 每日更新股市資料
 
 on:
   schedule:
-    - cron: "10 6 * * 1-5"    # 台股收盤後：台灣時間週一～五 14:10
+    - cron: "40 8 * * 1-5"    # 台股收盤後：台灣時間週一～五 16:40（等三大法人公布）
     - cron: "40 21 * * 1-5"   # 美股收盤後：台灣時間週二～六 清晨 5:40
   workflow_dispatch:           # 也可以在 Actions 頁面手動按「Run workflow」
 
@@ -35,11 +35,13 @@ jobs:
 
       - name: 下載股價＋回測
         run: |
-          if [ "${{ github.event.schedule }}" = "10 6 * * 1-5" ]; then
+          if [ "${{ github.event.schedule }}" = "40 8 * * 1-5" ]; then
+            python build_inst.py --days 15 --minutes 15 || true
             python build_data.py 台股
           elif [ "${{ github.event.schedule }}" = "40 21 * * 1-5" ]; then
             python build_data.py 美股
           else
+            python build_inst.py --days 15 --minutes 15 || true
             python build_data.py
           fi
 
