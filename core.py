@@ -294,6 +294,27 @@ TAIL_DAYS = 300                                             # App 只需要最�
 
 
 # ---------------- 即時報價 ----------------
+def _pos(x):
+    v = _num(x)
+    return v if v == v and v > 0 else np.nan
+
+
+def _pick_price(m):
+    """最新成交價。證交所的 z 有時是「-」，成交價改放在 trade.z；都沒有才用最佳一檔買賣價。
+    漲停時買價第一檔會是 0（市價單），要跳過。"""
+    for v in (m.get("z"), (m.get("trade") or {}).get("z"), m.get("pz")):
+        p = _pos(v)
+        if p == p:
+            return p
+    bids = [_pos(x) for x in (m.get("b") or "").split("_")]
+    asks = [_pos(x) for x in (m.get("a") or "").split("_")]
+    b = next((x for x in bids if x == x), None)
+    a = next((x for x in asks if x == x), None)
+    if b and a:
+        return (a + b) / 2
+    return b or a
+
+
 def _mis_quotes(tickers):
     """台灣證交所即時資訊（約 5 秒更新）。回傳 {ticker: dict}。"""
     out = {}
@@ -313,17 +334,17 @@ def _mis_quotes(tickers):
             t = f"{code}.TWO" if kind == "otc" else f"{code}.TW"
             if t not in part:
                 t = next((p for p in part if p.split(".")[0] == code), t)
-            px = _num(m.get("z"))
-            if not px == px:     # 這一刻沒有成交 → 用最佳買價
-                px = _num((m.get("b") or "").split("_")[0])
-            if not px == px:
+            px = _pick_price(m)
+            if px is None:
                 continue
             try:
                 ts = pd.Timestamp(f"{m.get('d')} {m.get('t')}")
             except Exception:
                 ts = None
-            out[t] = dict(price=px, open=_num(m.get("o")), high=_num(m.get("h")), low=_num(m.get("l")),
-                          prev=_num(m.get("y")), time=ts, live=True, src="證交所即時")
+            up_lim, dn_lim = _num(m.get("u")), _num(m.get("w"))
+            limit = "漲停" if up_lim == up_lim and px >= up_lim - 1e-6 else ("跌停" if dn_lim == dn_lim and px <= dn_lim + 1e-6 else "")
+            out[t] = dict(price=px, open=_pos(m.get("o")), high=_pos(m.get("h")), low=_pos(m.get("l")),
+                          prev=_pos(m.get("y")), time=ts, live=True, src="證交所即時", limit=limit)
     return out
 
 

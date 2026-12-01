@@ -116,6 +116,8 @@ div[class*="st-key-wrow_"] div[data-testid="stColumn"]:last-child {min-width:44p
 div[class*="st-key-wrow_"] button {border-radius:99px !important; padding:0 !important; width:40px; height:40px; color:#c0485f;}
 div[class*="st-key-wrow_"] {gap:10px !important; margin-bottom:14px;}
 .livetag {font-size:.75rem; color:#2f9a5c; background:#e6f7ec; border-radius:99px; padding:1px 8px; white-space:nowrap;}
+.limtag {font-size:.75rem; color:white; background:#e0435c; border-radius:6px; padding:1px 6px; font-weight:700;}
+.limtag.dn {background:#2a9d5c;}
 .livetag.slow {color:#8a948a; background:#f1f3ef;}
 .up {color:#e0435c; font-weight:700;} .down {color:#2a9d5c; font-weight:700;}
 .note {background:#fff7e0; border-radius:14px; padding:10px 14px; font-size:.88rem; color:#7a5a00; margin:8px 0;}
@@ -497,7 +499,9 @@ def price_line(t, q=None):
     q = (q or {}).get(t)
     if q:
         up = q["chg"] >= 0
-        tag = (f"<span class='livetag'>● 即時 {q['time']:%H:%M}</span>" if q["live"] else
+        lim = q.get("limit")
+        tag = (f"<span class='limtag {'dn' if lim == '跌停' else ''}'>{lim}</span> " if lim else "")
+        tag += (f"<span class='livetag'>● 即時 {q['time']:%H:%M}</span>" if q["live"] else
                f"<span class='livetag slow'>● {q['time']:%H:%M}（約延遲 {'20' if market == '台股' else '15'} 分）</span>")
         return (f"<b style='font-size:1.15rem'>{q['price']:.2f}</b> <span class='{'up' if up else 'down'}'>"
                 f"{'▲' if up else '▼'} {abs(q['chg'])*100:.2f}%</span> {tag}")
