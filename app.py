@@ -497,6 +497,14 @@ def quotes(tickers):
     return out
 
 
+def tick_up(x):
+    """台股價格要符合升降單位（往上取到最近的一檔）；美股取到 0.01。"""
+    if market != "台股":
+        return round(x + 0.005, 2)
+    step = 0.01 if x < 10 else 0.05 if x < 50 else 0.1 if x < 100 else 0.5 if x < 500 else 1 if x < 1000 else 5
+    return round(-(-x // step) * step, 2)
+
+
 def price_line(t, q=None):
     q = (q or {}).get(t)
     if q:
@@ -619,6 +627,11 @@ with tab1:
             r = df.iloc[-1]
             stop = f"　跌破 {r.Close * (1 - ch['停損']):.2f} 就停損" if play == "波段" else ""
             v = pnl(p) if play.startswith("當沖") else None
+            short_stop = ""
+            if is_short:
+                sp = f"{tick_up(p['entry'] * 1.07):g} 元（進場價 +7%）" if p.get("entry") else "進場價 +7%"
+                short_stop = (f"<div class='mini' style='color:#b0284f'>🛡️ 想控制最慘的虧損：漲到 {sp} 就先買回停損。"
+                              f"回測顯示能擋住最慘的那幾次，但平均每次會少賺一點。</div>")
             pos = ""
             if v is not None:
                 when = "9:00 開盤" if p.get("entry_at") == "09" else "10:00"
@@ -631,7 +644,7 @@ with tab1:
 <div class='why'>💡 {ch['說明']}</div>
 <div class='how'>👉 {ch['操作']}{stop}</div>
 <div class='mini'>{price_line(t, qs)}<br>成交量是平常的 {r.VolRatio:.1f} 倍 · 每支最多放 20% 資金</div>
-{pos}</div>""", unsafe_allow_html=True)
+{pos}{short_stop}</div>""", unsafe_allow_html=True)
             st.plotly_chart(kchart(df, live=qs.get(t)), width="stretch", key=f"k_{play}_{t}", config=PLOT_CFG)
             with st.expander("📰 相關新聞"):
                 show_news(news(market, CODES.get(t, t), NAMES.get(t, "")))
