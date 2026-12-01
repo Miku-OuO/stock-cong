@@ -115,6 +115,8 @@ div[class*="st-key-wrow_"] div[data-testid="stColumn"]:first-child {min-width:0 
 div[class*="st-key-wrow_"] div[data-testid="stColumn"]:last-child {min-width:44px !important; flex:0 0 44px !important; width:44px !important;}
 div[class*="st-key-wrow_"] button {border-radius:99px !important; padding:0 !important; width:40px; height:40px; color:#c0485f;}
 div[class*="st-key-wrow_"] {gap:10px !important; margin-bottom:14px;}
+.livetag {font-size:.75rem; color:#2f9a5c; background:#e6f7ec; border-radius:99px; padding:1px 8px; white-space:nowrap;}
+.livetag.slow {color:#8a948a; background:#f1f3ef;}
 .up {color:#e0435c; font-weight:700;} .down {color:#2a9d5c; font-weight:700;}
 .note {background:#fff7e0; border-radius:14px; padding:10px 14px; font-size:.88rem; color:#7a5a00; margin:8px 0;}
 .foot {text-align:center; color:#a0a8a0; font-size:.78rem; margin:2rem 0 1rem;}
@@ -293,8 +295,15 @@ CHART_STYLE = dict(plot_bgcolor="white", paper_bgcolor="white", dragmode=False, 
 PLOT_CFG = {"displayModeBar": False, "scrollZoom": False, "doubleClick": False}
 
 
-def kchart(df, days=90, height=260):
+def kchart(df, days=90, height=260, live=None):
     d = df.tail(days)
+    if live is not None:     # 盤中：加上今天這一根（即時）
+        row = {c: float("nan") for c in d.columns}
+        row.update(Open=live["open"] if live["open"] == live["open"] else live["price"],
+                   High=max(x for x in (live["high"], live["price"]) if x == x),
+                   Low=min(x for x in (live["low"], live["price"]) if x == x), Close=live["price"])
+        d = pd.concat([d, pd.DataFrame([row], index=[live["time"].normalize()])])
+        d["MA20"] = d["MA20"].ffill()
     fig = go.Figure(go.Candlestick(x=d.index, open=d.Open, high=d.High, low=d.Low, close=d.Close,
                                    increasing_line_color="#ff6b81", decreasing_line_color="#3cc47c",
                                    increasing_fillcolor="#ff8fa0", decreasing_fillcolor="#6ad79a", name="K線"))
@@ -372,7 +381,7 @@ pools = {p: list(uni.ticker[uni.pool == p]) for p in POOLS_HERE}
 st.markdown(f"""<div class='hero'><div class='bubble'>🌱</div>
 <h1>股市蔥蔥蔥</h1><p>每天幫你挑股票，賺多少、賠多少都老實說 🧅</p>
 <span class='chip'>{cfg['flag']} {market}</span><span class='chip'>📅 {last_day:%m/%d}</span>
-<span class='chip'>💰 {fee_label}</span>{"<span class='chip'>⏰ 盤中，收盤後才算數</span>" if intraday_open else ""}
+<span class='chip'>💰 {fee_label}</span>{"<span class='chip'>🟢 盤中・報價每分鐘自動更新</span>" if market_is_open(market) else ""}
 </div>""", unsafe_allow_html=True)
 
 
@@ -465,11 +474,50 @@ def toggle_watch(t):
 
 
 
-def price_line(df):
-    r = df.iloc[-1]
-    cls = "up" if r.Ret1 >= 0 else "down"
-    return f"{r.Close:.2f} <span class='{cls}'>{'▲' if r.Ret1 >= 0 else '▼'} {abs(r.Ret1)*100:.2f}%</span>"
+@st.cache_data(ttl=20, show_spinner=False)
+def _quotes(mk, tickers):
+    return core.live_quotes(mk, list(tickers))
 
+
+def quotes(tickers):
+    """今天盤中（或收盤後、資料還沒更新前）的報價。只回傳比預先算好的資料更新的。"""
+    tickers = tuple(sorted(t for t in set(tickers) if t in daily))
+    if not tickers or last_day >= today:
+        return {}
+    out = {}
+    for t, q in _quotes(market, tickers).items():
+        if q.get("time") is None or q["time"].normalize() <= daily[t].index[-1]:
+            continue
+        prev = q["prev"] if q["prev"] == q["prev"] else float(daily[t]["Close"].iloc[-1])
+        out[t] = dict(q, chg=q["price"] / prev - 1)
+    return out
+
+
+def price_line(t, q=None):
+    q = (q or {}).get(t)
+    if q:
+        up = q["chg"] >= 0
+        tag = (f"<span class='livetag'>● 即時 {q['time']:%H:%M}</span>" if q["live"] else
+               f"<span class='livetag slow'>● {q['time']:%H:%M}（約延遲 {'20' if market == '台股' else '15'} 分）</span>")
+        return (f"<b style='font-size:1.15rem'>{q['price']:.2f}</b> <span class='{'up' if up else 'down'}'>"
+                f"{'▲' if up else '▼'} {abs(q['chg'])*100:.2f}%</span> {tag}")
+    r = daily[t].iloc[-1]
+    up = r.Ret1 >= 0
+    return (f"{r.Close:.2f} <span class='{'up' if up else 'down'}'>{'▲' if up else '▼'} {abs(r.Ret1)*100:.2f}%</span>"
+            f" <span class='livetag slow'>{daily[t].index[-1]:%m/%d} 收盤</span>")
+
+
+# 盤中每 60 秒自動重新整理一次報價
+st.session_state["_last_full"] = time.time()
+
+
+@st.fragment(run_every=60 if market_is_open(market) else None)
+def _auto_refresh():
+    if market_is_open(market) and time.time() - st.session_state.get("_last_full", 0) > 55:
+        st.rerun(scope="app")
+
+
+_auto_refresh()
 
 tab1, tab2, tab3, tab4, tab5 = st.tabs(["🌱 今日推薦", "🔍 搜尋", "⭐ 自選", "🏆 成績單", "💡 小教室"],
                                         key="main_tab", on_change="rerun")
@@ -537,6 +585,7 @@ with tab1:
         if ch is not None and min(ch["訓練每筆"], ch["驗證每筆"]) < THIN:
             st.markdown("<div class='note'>🤏 這個方法賺得很薄，價格差一點就沒了，請小量。</div>", unsafe_allow_html=True)
         is_short = play == "當沖做空"
+        qs = quotes([p["code"] for p in show[:S.TOP_N]])
         for p in show[:S.TOP_N]:
             t = p["code"]
             df = daily[t]
@@ -546,9 +595,9 @@ with tab1:
 <h3>{"🔻" if is_short else "🟢"} {label(t)}</h3>
 <div class='why'>💡 {ch['說明']}</div>
 <div class='how'>👉 {ch['操作']}{stop}</div>
-<div class='mini'>收盤 {r.Close:.2f}（{pct(r.Ret1)}）· 成交量是平常的 {r.VolRatio:.1f} 倍 · 每支最多放 20% 資金</div>
+<div class='mini'>{price_line(t, qs)}<br>成交量是平常的 {r.VolRatio:.1f} 倍 · 每支最多放 20% 資金</div>
 </div>""", unsafe_allow_html=True)
-            st.plotly_chart(kchart(df), width="stretch", key=f"k_{play}_{t}", config=PLOT_CFG)
+            st.plotly_chart(kchart(df, live=qs.get(t)), width="stretch", key=f"k_{play}_{t}", config=PLOT_CFG)
             with st.expander("📰 相關新聞"):
                 show_news(news(market, CODES.get(t, t), NAMES.get(t, "")))
 
@@ -567,7 +616,8 @@ with tab2:
         df = daily[t]
         rates = ratings_now()
         c1, c2 = st.columns([3, 2])
-        c1.markdown(f"<div class='sec' style='margin-top:.6rem'>{label(t)}</div><div>{price_line(df)}</div>",
+        qs = quotes([t])
+        c1.markdown(f"<div class='sec' style='margin-top:.6rem'>{label(t)}</div><div>{price_line(t, qs)}</div>",
                     unsafe_allow_html=True)
         inw = t in (watch or [])
         c2.button("✅ 已在自選（點一下移除）" if inw else "⭐ 加入自選", key=f"w_{t}", on_click=toggle_watch, args=(t,),
@@ -576,7 +626,7 @@ with tab2:
             st.markdown(rate_card(t, rates[t]), unsafe_allow_html=True)
         days = st.segmented_control("期間", [60, 120, 250], default=120, label_visibility="collapsed",
                                     format_func=lambda x: {60: "3 個月", 120: "半年", 250: "1 年"}[x], key="sd") or 120
-        st.plotly_chart(kchart(df, days, 300), width="stretch", config=PLOT_CFG, key="search_chart")
+        st.plotly_chart(kchart(df, days, 300, live=qs.get(t)), width="stretch", config=PLOT_CFG, key="search_chart")
         st.caption("、".join(core.reasons(df)))
         with st.expander("📰 相關新聞"):
             show_news(news(market, CODES.get(t, t), NAMES.get(t, "")))
@@ -593,6 +643,7 @@ with tab3:
                         f"<p>到「🔍 搜尋」找到股票後，按「⭐ 加入自選」就會出現在這裡</p></div>", unsafe_allow_html=True)
         else:
             rates = ratings_now()
+            qs = quotes(mine)
             mine.sort(key=lambda t: -rates.get(t, {"level": 0})["level"])
             st.markdown(f"<div class='sec'>我的{market}自選（{len(mine)} 支）</div>", unsafe_allow_html=True)
             st.caption("依推薦程度排序。4～5 級是回測過的訊號；1～3 級只是看趨勢。")
@@ -602,7 +653,7 @@ with tab3:
                 with st.container(key=f"wrow_{t.replace('.', '_')}"):
                     a, b = st.columns([5, 1], vertical_alignment="center")
                     a.markdown(f"<div class='wrow'><div class='n'>{label(t)}</div>"
-                               f"<div class='p'>{price_line(daily[t])}</div>"
+                               f"<div class='p'>{price_line(t, qs)}</div>"
                                f"<div style='margin-top:6px'>{level_bar(lv)} <b style='font-size:.9rem'>{S.LEVELS[lv][0]}</b>"
                                f"{' 🔻' if rt.get('short') else ''}</div></div>", unsafe_allow_html=True)
                     b.button("✖", key=f"rm_{t}", on_click=toggle_watch, args=(t,), help="從自選移除")

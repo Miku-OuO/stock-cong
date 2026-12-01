@@ -291,3 +291,71 @@ def market_news(market, limit=6):
 TW_FEE_OPTIONS = {"不打折": 1.0, "6 折": 0.6, "5 折": 0.5, "2.8 折": 0.28, "2 折": 0.2}
 US_FEE_OPTIONS = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5]   # 複委託手續費 %（買賣各一次）
 TAIL_DAYS = 300                                             # App 只需要最近這麼多天的日 K
+
+
+# ---------------- 即時報價 ----------------
+def _mis_quotes(tickers):
+    """台灣證交所即時資訊（約 5 秒更新）。回傳 {ticker: dict}。"""
+    out = {}
+    tw = [t for t in tickers if t.endswith((".TW", ".TWO"))]
+    for i in range(0, len(tw), 50):
+        part = tw[i:i + 50]
+        ex = "|".join(("otc_" if t.endswith(".TWO") else "tse_") + t.split(".")[0].lower() + ".tw" for t in part)
+        try:
+            r = requests.get("https://mis.twse.com.tw/stock/api/getStockInfo.jsp",
+                             params=dict(ex_ch=ex, json=1, delay=0, _=int(time.time() * 1000)),
+                             headers={**UA, "Referer": "https://mis.twse.com.tw/stock/index.jsp"}, timeout=8)
+            arr = r.json().get("msgArray", [])
+        except Exception:
+            continue
+        for m in arr:
+            code, kind = m.get("c", ""), m.get("ex", "tse")
+            t = f"{code}.TWO" if kind == "otc" else f"{code}.TW"
+            if t not in part:
+                t = next((p for p in part if p.split(".")[0] == code), t)
+            px = _num(m.get("z"))
+            if not px == px:     # 這一刻沒有成交 → 用最佳買價
+                px = _num((m.get("b") or "").split("_")[0])
+            if not px == px:
+                continue
+            try:
+                ts = pd.Timestamp(f"{m.get('d')} {m.get('t')}")
+            except Exception:
+                ts = None
+            out[t] = dict(price=px, open=_num(m.get("o")), high=_num(m.get("h")), low=_num(m.get("l")),
+                          prev=_num(m.get("y")), time=ts, live=True, src="證交所即時")
+    return out
+
+
+def _yf_quotes(tickers, tz):
+    out = {}
+    try:
+        import yfinance as yf
+        raw = yf.download(list(tickers), period="1d", interval="1m", progress=False, group_by="ticker",
+                          auto_adjust=False, threads=True)
+    except Exception:
+        return out
+    if not isinstance(raw.columns, pd.MultiIndex):
+        return out
+    have = set(raw.columns.get_level_values(0))
+    for t in tickers:
+        if t not in have:
+            continue
+        x = raw[t].dropna(subset=["Close"])
+        if x.empty:
+            continue
+        ts = x.index[-1].tz_convert(tz).tz_localize(None) if x.index.tz is not None else x.index[-1]
+        out[t] = dict(price=float(x.Close.iloc[-1]), open=float(x.Open.iloc[0]), high=float(x.High.max()),
+                      low=float(x.Low.min()), prev=np.nan, time=ts, live=False, src="Yahoo")
+    return out
+
+
+def live_quotes(market, tickers):
+    tickers = list(dict.fromkeys(tickers))
+    if not tickers:
+        return {}
+    q = _mis_quotes(tickers) if market == "台股" else {}
+    rest = [t for t in tickers if t not in q]
+    if rest:
+        q.update(_yf_quotes(rest, MARKETS[market]["tz"]))
+    return q
