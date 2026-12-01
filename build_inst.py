@@ -20,7 +20,7 @@ import pandas as pd
 import core
 
 PATH = "data/inst_tw.pkl.gz"
-GAP = 3.2
+GAP = {"twse": 6.0, "tpex": 3.2}     # 證交所擋得比較兇（連續抓 200 多天就被擋），放慢一點
 
 
 def load():
@@ -50,26 +50,26 @@ def _tpex(d):
 
 
 def worker(store, src, fn, days, deadline, lock, stats):
-    fails = 0
-    for d in days:
-        if time.time() > deadline:
-            break
-        if d in store[src] and store[src][d] is not None:
-            continue
+    fails, gap = 0, GAP[src]
+    todo = [d for d in days if not (d in store[src] and store[src][d] is not None)]
+    i = 0
+    while i < len(todo) and time.time() < deadline:
+        d = todo[i]
         try:
             v = fn(d)
             fails = 0
         except Exception:
             fails += 1
-            if fails >= 8:                     # 一直失敗（被擋或網站壞了）就先停，下次再補
+            if fails >= 6:                     # 一直失敗（被擋或網站壞了）就先停，下次再補
                 stats[src + "_err"] = "連續失敗，先停止"
                 break
-            time.sleep(GAP * 3)
+            time.sleep(min(600, 30 * 2 ** (fails - 1)))   # 被擋：等 30 秒、1 分、2 分…再試同一天
             continue
         with lock:
             store[src][d] = v
             stats[src] = stats.get(src, 0) + 1
-        time.sleep(GAP)
+        i += 1
+        time.sleep(gap)
 
 
 def matrix(store):
