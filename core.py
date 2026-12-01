@@ -185,9 +185,75 @@ def is_tw_etf(t):
     return bool(re.fullmatch(r"00\d{2,4}[A-Z]?\.TWO?", t))
 
 
+def tw_latest_bars():
+    """證交所＋櫃買中心「最近一個交易日」全部股票的開高低收量（Yahoo 偶爾會漏掉最新一天，用這個補）。
+    回傳 ticker → (日期, Open, High, Low, Close, Volume)。"""
+    out = {}
+
+    def put(t, d, o, h, l, c, v):
+        vals = [_num(x) for x in (o, h, l, c, v)]
+        if all(np.isfinite(x) and x > 0 for x in vals):
+            out[t] = (d, *vals)
+    # 上市：先試證交所網站（最新），不行再用 OpenAPI
+    try:
+        r = requests.get("https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY_ALL?response=json", headers=UA, timeout=20)
+        js = r.json()
+        if js.get("stat") == "OK":
+            d = pd.Timestamp(_tw_date(js["date"]).replace("/", "-"))
+            f = js["fields"]
+            ix = {k: f.index(k) for k in ("開盤價", "最高價", "最低價", "收盤價", "成交股數")}
+            for row in js["data"]:
+                put(row[0].strip() + ".TW", d, row[ix["開盤價"]], row[ix["最高價"]], row[ix["最低價"]],
+                    row[ix["收盤價"]], row[ix["成交股數"]])
+    except Exception:
+        pass
+    if not any(t.endswith(".TW") for t in out):
+        try:
+            for x in requests.get("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL", headers=UA, timeout=20).json():
+                put(x["Code"].strip() + ".TW", pd.Timestamp(_tw_date(x["Date"]).replace("/", "-")), x.get("OpeningPrice"),
+                    x.get("HighestPrice"), x.get("LowestPrice"), x.get("ClosingPrice"), x.get("TradeVolume"))
+        except Exception:
+            pass
+    try:
+        for x in requests.get("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes", headers=UA, timeout=20).json():
+            put(x["SecuritiesCompanyCode"].strip() + ".TWO", pd.Timestamp(_tw_date(x["Date"]).replace("/", "-")),
+                x.get("Open"), x.get("High"), x.get("Low"), x.get("Close"), x.get("TradingShares"))
+    except Exception:
+        pass
+    return out
+
+
 def load_daily(tickers, period="5y"):
     out = {}
-    for t, df in _download(list(tickers), period=period).items():
+    raw = _download(list(tickers), period=period)
+    # Yahoo 的長期日線有時會晚一天才更新（「5 年」只到前天、「5 天」已經有昨天），用最近 5 天補上
+    try:
+        fresh = _download(list(tickers), period="5d")
+    except Exception:
+        fresh = {}
+    for t, f in fresh.items():
+        if t in raw and len(f):
+            f = f[f.index > raw[t].index[-1]]
+            if len(f):
+                raw[t] = pd.concat([raw[t], f])
+    if any(str(t).endswith((".TW", ".TWO")) for t in raw):
+        try:
+            bars = tw_latest_bars()
+        except Exception:
+            bars = {}
+        n = 0
+        for t, df in raw.items():
+            b = bars.get(t)
+            if not b:
+                continue
+            last = df.index[-1].tz_localize(None).normalize() if df.index.tz is not None else df.index[-1]
+            if b[0] > last:
+                d = b[0].tz_localize(df.index.tz) if df.index.tz is not None else b[0]
+                raw[t] = pd.concat([df, pd.DataFrame([b[1:]], index=[d], columns=["Open", "High", "Low", "Close", "Volume"])])
+                n += 1
+        if n:
+            print(f"Yahoo 少了最新一天，用證交所／櫃買中心資料補上 {n} 支", flush=True)
+    for t, df in raw.items():
         df = df[df["Volume"] > 0]
         etf = is_tw_etf(t)
         if t.endswith((".TW", ".TWO")):
