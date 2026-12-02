@@ -16,7 +16,7 @@ import core
 import office_feed
 import strategies as S
 
-DEFAULT_FEE = {"台股": "2.8 折", "美股": "0.2%"}
+DEFAULT_FEE = {"台股": "2.8 折", "美股": "0.1%"}   # 美股：國泰複委託 0.1%、無低消
 _JOB = {}
 
 
