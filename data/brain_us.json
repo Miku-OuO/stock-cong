@@ -1,0 +1,1067 @@
+{
+ "version": 1,
+ "market": "美股",
+ "built_at": "2026-12-12T19:35:09+08:00",
+ "last_day": "2026-12-11",
+ "fee": "0.1%",
+ "min_edge": 0.002,
+ "top_n": 5,
+ "market_up": false,
+ "bench": {
+  "name": "SPY（S&P 500 ETF）",
+  "total": 0.359865,
+  "cagr": 0.206528,
+  "mdd": -0.114595,
+  "t": 1.784901,
+  "h1": 0.312976,
+  "h2": 0.035712
+ },
+ "splits": {
+  "波段": "2025-04-22",
+  "隔日沖": "2025-04-22",
+  "當沖做多": "2025-10-14",
+  "當沖做空": "2025-10-14"
+ },
+ "inst_dates": {},
+ "champions": [
+  {
+   "play": "波段",
+   "pool": "一般股",
+   "strategy": "三日急跌反彈",
+   "desc": "3 天內跌超過 8%，賭它反彈",
+   "how": "明天開盤買；跌 12% 停損、漲 8% 停利；最多抱 20 個交易日",
+   "grade": "weak",
+   "checks": [
+    [
+     "平均每次賺 0.2% 以上",
+     true
+    ],
+    [
+     "扣掉運氣成分還是賺（95% 下限 > 0）",
+     true
+    ],
+    [
+     "整個組合每天的成績夠穩（t > 1.96）",
+     false
+    ],
+    [
+     "驗證期前半、後半都賺",
+     true
+    ]
+   ],
+   "n": 4988,
+   "win": 0.621692,
+   "avg": 0.008837,
+   "lo95": 0.006143,
+   "t": 0.887,
+   "h1": 0.445598,
+   "h2": 0.087951,
+   "total": 0.57274,
+   "mdd": -0.475178,
+   "worst": -0.315066,
+   "avg_win": 0.079151,
+   "avg_loss": -0.106714,
+   "stop": 0.12,
+   "take": 0.08,
+   "hold": 20.0,
+   "key": "波段｜一般股｜三日急跌反彈"
+  },
+  {
+   "play": "波段",
+   "pool": "熱門股",
+   "strategy": "爆量突破20日高",
+   "desc": "收盤創 20 天新高，成交量是平常 1.5 倍以上",
+   "how": "明天開盤買；跌 12% 停損、漲 15% 停利；最多抱 20 個交易日",
+   "grade": "weak",
+   "checks": [
+    [
+     "平均每次賺 0.2% 以上",
+     true
+    ],
+    [
+     "扣掉運氣成分還是賺（95% 下限 > 0）",
+     true
+    ],
+    [
+     "整個組合每天的成績夠穩（t > 1.96）",
+     false
+    ],
+    [
+     "驗證期前半、後半都賺",
+     false
+    ]
+   ],
+   "n": 1104,
+   "win": 0.536232,
+   "avg": 0.012739,
+   "lo95": 0.006689,
+   "t": 0.449,
+   "h1": 0.403342,
+   "h2": -0.222285,
+   "total": 0.0914,
+   "mdd": -0.298042,
+   "worst": -0.311521,
+   "avg_win": 0.091858,
+   "avg_loss": -0.078742,
+   "stop": 0.12,
+   "take": 0.15,
+   "hold": 20.0,
+   "key": "波段｜熱門股｜爆量突破20日高"
+  },
+  {
+   "play": "當沖做多",
+   "pool": "一般股",
+   "strategy": "開低反彈",
+   "desc": "開盤跌超過 1.5%，但第一個小時往上拉",
+   "how": "開盤一小時後（美東 10:30）買進，收盤前（美東 15:55）賣出，不留倉",
+   "grade": "no",
+   "checks": [
+    [
+     "平均每次賺 0.2% 以上",
+     false
+    ],
+    [
+     "扣掉運氣成分還是賺（95% 下限 > 0）",
+     false
+    ],
+    [
+     "整個組合每天的成績夠穩（t > 1.96）",
+     false
+    ],
+    [
+     "驗證期前半、後半都賺",
+     false
+    ]
+   ],
+   "n": 751,
+   "win": 0.442077,
+   "avg": -0.003298,
+   "lo95": -0.005407,
+   "t": -1.101,
+   "h1": 0.051104,
+   "h2": -0.263772,
+   "total": -0.226148,
+   "mdd": -0.311253,
+   "worst": -0.1404,
+   "avg_win": 0.021145,
+   "avg_loss": -0.022666,
+   "stop": null,
+   "take": null,
+   "hold": null,
+   "key": "當沖做多｜一般股｜開低反彈"
+  },
+  {
+   "play": "當沖做多",
+   "pool": "熱門股",
+   "strategy": "開低反彈",
+   "desc": "開盤跌超過 1.5%，但第一個小時往上拉",
+   "how": "開盤一小時後（美東 10:30）買進，收盤前（美東 15:55）賣出，不留倉",
+   "grade": "no",
+   "checks": [
+    [
+     "平均每次賺 0.2% 以上",
+     false
+    ],
+    [
+     "扣掉運氣成分還是賺（95% 下限 > 0）",
+     false
+    ],
+    [
+     "整個組合每天的成績夠穩（t > 1.96）",
+     false
+    ],
+    [
+     "驗證期前半、後半都賺",
+     false
+    ]
+   ],
+   "n": 1728,
+   "win": 0.414931,
+   "avg": -0.003193,
+   "lo95": -0.004186,
+   "t": -2.514,
+   "h1": -0.029207,
+   "h2": -0.385978,
+   "total": -0.403912,
+   "mdd": -0.433121,
+   "worst": -0.112345,
+   "avg_win": 0.015058,
+   "avg_loss": -0.016137,
+   "stop": null,
+   "take": null,
+   "hold": null,
+   "key": "當沖做多｜熱門股｜開低反彈"
+  },
+  {
+   "play": "當沖做空",
+   "pool": "一般股",
+   "strategy": "開高回補（開盤空）",
+   "desc": "開盤比昨收漲超過 3%，開盤就放空，賭它拉回",
+   "how": "美東 9:30 開盤（台灣晚上 9:30／10:30）先賣出（放空），收盤前（美東 15:55）買回，不留倉",
+   "grade": "no",
+   "checks": [
+    [
+     "平均每次賺 0.2% 以上",
+     false
+    ],
+    [
+     "扣掉運氣成分還是賺（95% 下限 > 0）",
+     false
+    ],
+    [
+     "整個組合每天的成績夠穩（t > 1.96）",
+     false
+    ],
+    [
+     "驗證期前半、後半都賺",
+     false
+    ]
+   ],
+   "n": 858,
+   "win": 0.496503,
+   "avg": -0.000414,
+   "lo95": -0.003663,
+   "t": -0.666,
+   "h1": -0.169451,
+   "h2": -0.088188,
+   "total": -0.242696,
+   "mdd": -0.414371,
+   "worst": -0.500473,
+   "avg_win": 0.034413,
+   "avg_loss": -0.034758,
+   "stop": null,
+   "take": null,
+   "hold": null,
+   "key": "當沖做空｜一般股｜開高回補（開盤空）"
+  },
+  {
+   "play": "當沖做空",
+   "pool": "熱門股",
+   "strategy": "昨天大漲今天跳空（開盤空）",
+   "desc": "昨天大漲超過 5%，今天開盤又跳空漲超過 2%",
+   "how": "美東 9:30 開盤（台灣晚上 9:30／10:30）先賣出（放空），收盤前（美東 15:55）買回，不留倉",
+   "grade": "no",
+   "checks": [
+    [
+     "平均每次賺 0.2% 以上",
+     false
+    ],
+    [
+     "扣掉運氣成分還是賺（95% 下限 > 0）",
+     false
+    ],
+    [
+     "整個組合每天的成績夠穩（t > 1.96）",
+     false
+    ],
+    [
+     "驗證期前半、後半都賺",
+     false
+    ]
+   ],
+   "n": 282,
+   "win": 0.471631,
+   "avg": -0.00162,
+   "lo95": -0.006327,
+   "t": -1.074,
+   "h1": 0.031453,
+   "h2": -0.211266,
+   "total": -0.186458,
+   "mdd": -0.233695,
+   "worst": -0.148966,
+   "avg_win": 0.030494,
+   "avg_loss": -0.030286,
+   "stop": null,
+   "take": null,
+   "hold": null,
+   "key": "當沖做空｜熱門股｜昨天大漲今天跳空（開盤空）"
+  },
+  {
+   "play": "隔日沖",
+   "pool": "一般股",
+   "strategy": "急跌反彈（收盤買→隔天收盤賣）",
+   "desc": "今天跌超過 4%、RSI 低於 30",
+   "how": "今天收盤前買，明天收盤前賣",
+   "grade": "weak",
+   "checks": [
+    [
+     "平均每次賺 0.2% 以上",
+     true
+    ],
+    [
+     "扣掉運氣成分還是賺（95% 下限 > 0）",
+     true
+    ],
+    [
+     "整個組合每天的成績夠穩（t > 1.96）",
+     false
+    ],
+    [
+     "驗證期前半、後半都賺",
+     false
+    ]
+   ],
+   "n": 1611,
+   "win": 0.560521,
+   "avg": 0.009775,
+   "lo95": 0.002881,
+   "t": 0.875,
+   "h1": -0.026286,
+   "h2": 0.826805,
+   "total": 0.778786,
+   "mdd": -0.207424,
+   "worst": -0.400528,
+   "avg_win": 0.041565,
+   "avg_loss": -0.030771,
+   "stop": null,
+   "take": null,
+   "hold": null,
+   "key": "隔日沖｜一般股｜急跌反彈（收盤買→隔天收盤賣）"
+  },
+  {
+   "play": "隔日沖",
+   "pool": "熱門股",
+   "strategy": "急跌反彈（收盤買→隔天收盤賣）",
+   "desc": "今天跌超過 4%、RSI 低於 30",
+   "how": "今天收盤前買，明天收盤前賣",
+   "grade": "no",
+   "checks": [
+    [
+     "平均每次賺 0.2% 以上",
+     true
+    ],
+    [
+     "扣掉運氣成分還是賺（95% 下限 > 0）",
+     true
+    ],
+    [
+     "整個組合每天的成績夠穩（t > 1.96）",
+     false
+    ],
+    [
+     "驗證期前半、後半都賺",
+     false
+    ]
+   ],
+   "n": 544,
+   "win": 0.505515,
+   "avg": 0.005281,
+   "lo95": 0.000752,
+   "t": -0.486,
+   "h1": -0.102144,
+   "h2": -0.075111,
+   "total": -0.169583,
+   "mdd": -0.269674,
+   "worst": -0.166268,
+   "avg_win": 0.041689,
+   "avg_loss": -0.031938,
+   "stop": null,
+   "take": null,
+   "hold": null,
+   "key": "隔日沖｜熱門股｜急跌反彈（收盤買→隔天收盤賣）"
+  }
+ ],
+ "picks": [
+  {
+   "play": "隔日沖",
+   "pool": "一般股",
+   "ticker": "HBAN",
+   "code": "HBAN",
+   "name": "Huntington Bancshares Incorporated",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 12.0645,
+   "grade": "weak",
+   "strategy": "急跌反彈（收盤買→隔天收盤賣）",
+   "how": "今天收盤前買，明天收盤前賣",
+   "desc": "今天跌超過 4%、RSI 低於 30",
+   "close": 12.64,
+   "ret1": -0.06647,
+   "volratio": 5.98,
+   "stop_price": null,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "隔日沖",
+   "pool": "一般股",
+   "ticker": "RH",
+   "code": "RH",
+   "name": "RH",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 11.9841,
+   "grade": "weak",
+   "strategy": "急跌反彈（收盤買→隔天收盤賣）",
+   "how": "今天收盤前買，明天收盤前賣",
+   "desc": "今天跌超過 4%、RSI 低於 30",
+   "close": 64.46,
+   "ret1": -0.226078,
+   "volratio": 7.28,
+   "stop_price": null,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "波段",
+   "pool": "熱門股",
+   "ticker": "SHOP",
+   "code": "SHOP",
+   "name": "Shopify",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 11.4371,
+   "grade": "weak",
+   "strategy": "爆量突破20日高",
+   "how": "明天開盤買；跌 12% 停損、漲 15% 停利；最多抱 20 個交易日",
+   "desc": "收盤創 20 天新高，成交量是平常 1.5 倍以上",
+   "close": 161.28,
+   "ret1": 0.103146,
+   "volratio": 11.44,
+   "stop_price": 141.93,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "隔日沖",
+   "pool": "一般股",
+   "ticker": "PFG",
+   "code": "PFG",
+   "name": "Principal Financial Group Inc",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 8.7505,
+   "grade": "weak",
+   "strategy": "急跌反彈（收盤買→隔天收盤賣）",
+   "how": "今天收盤前買，明天收盤前賣",
+   "desc": "今天跌超過 4%、RSI 低於 30",
+   "close": 89.64,
+   "ret1": -0.086332,
+   "volratio": 4.72,
+   "stop_price": null,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "隔日沖",
+   "pool": "一般股",
+   "ticker": "BHF",
+   "code": "BHF",
+   "name": "Brighthouse Financial",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 8.1488,
+   "grade": "weak",
+   "strategy": "急跌反彈（收盤買→隔天收盤賣）",
+   "how": "今天收盤前買，明天收盤前賣",
+   "desc": "今天跌超過 4%、RSI 低於 30",
+   "close": 26.83,
+   "ret1": -0.159041,
+   "volratio": 3.96,
+   "stop_price": null,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "隔日沖",
+   "pool": "一般股",
+   "ticker": "LYB",
+   "code": "LYB",
+   "name": "LyondellBasell Industries NV",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 7.6027,
+   "grade": "weak",
+   "strategy": "急跌反彈（收盤買→隔天收盤賣）",
+   "how": "今天收盤前買，明天收盤前賣",
+   "desc": "今天跌超過 4%、RSI 低於 30",
+   "close": 47.41,
+   "ret1": -0.059325,
+   "volratio": 1.21,
+   "stop_price": null,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "隔日沖",
+   "pool": "一般股",
+   "ticker": "LNC",
+   "code": "LNC",
+   "name": "Lincoln National",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 6.5148,
+   "grade": "weak",
+   "strategy": "急跌反彈（收盤買→隔天收盤賣）",
+   "how": "今天收盤前買，明天收盤前賣",
+   "desc": "今天跌超過 4%、RSI 低於 30",
+   "close": 34.22,
+   "ret1": -0.048387,
+   "volratio": 1.99,
+   "stop_price": null,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "隔日沖",
+   "pool": "一般股",
+   "ticker": "GME",
+   "code": "GME",
+   "name": "GameStop",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 6.5078,
+   "grade": "weak",
+   "strategy": "急跌反彈（收盤買→隔天收盤賣）",
+   "how": "今天收盤前買，明天收盤前賣",
+   "desc": "今天跌超過 4%、RSI 低於 30",
+   "close": 20.8,
+   "ret1": -0.175585,
+   "volratio": 4.97,
+   "stop_price": null,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "隔日沖",
+   "pool": "一般股",
+   "ticker": "CHRD",
+   "code": "CHRD",
+   "name": "Chord Energy",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 5.4233,
+   "grade": "weak",
+   "strategy": "急跌反彈（收盤買→隔天收盤賣）",
+   "how": "今天收盤前買，明天收盤前賣",
+   "desc": "今天跌超過 4%、RSI 低於 30",
+   "close": 114.24,
+   "ret1": -0.078189,
+   "volratio": 1.45,
+   "stop_price": null,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "隔日沖",
+   "pool": "一般股",
+   "ticker": "ASST",
+   "code": "ASST",
+   "name": "Strive",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 5.1727,
+   "grade": "weak",
+   "strategy": "急跌反彈（收盤買→隔天收盤賣）",
+   "how": "今天收盤前買，明天收盤前賣",
+   "desc": "今天跌超過 4%、RSI 低於 30",
+   "close": 8.58,
+   "ret1": -0.081862,
+   "volratio": 1.55,
+   "stop_price": null,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "隔日沖",
+   "pool": "一般股",
+   "ticker": "DOW",
+   "code": "DOW",
+   "name": "Dow",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 4.7642,
+   "grade": "weak",
+   "strategy": "急跌反彈（收盤買→隔天收盤賣）",
+   "how": "今天收盤前買，明天收盤前賣",
+   "desc": "今天跌超過 4%、RSI 低於 30",
+   "close": 25.61,
+   "ret1": -0.051833,
+   "volratio": 1.48,
+   "stop_price": null,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "波段",
+   "pool": "一般股",
+   "ticker": "RH",
+   "code": "RH",
+   "name": "RH",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 2.7776,
+   "grade": "weak",
+   "strategy": "三日急跌反彈",
+   "how": "明天開盤買；跌 12% 停損、漲 8% 停利；最多抱 20 個交易日",
+   "desc": "3 天內跌超過 8%，賭它反彈",
+   "close": 64.46,
+   "ret1": -0.226078,
+   "volratio": 7.28,
+   "stop_price": 56.72,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "波段",
+   "pool": "一般股",
+   "ticker": "BHF",
+   "code": "BHF",
+   "name": "Brighthouse Financial",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 2.7688,
+   "grade": "weak",
+   "strategy": "三日急跌反彈",
+   "how": "明天開盤買；跌 12% 停損、漲 8% 停利；最多抱 20 個交易日",
+   "desc": "3 天內跌超過 8%，賭它反彈",
+   "close": 26.83,
+   "ret1": -0.159041,
+   "volratio": 3.96,
+   "stop_price": 23.61,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "波段",
+   "pool": "一般股",
+   "ticker": "BIRK",
+   "code": "BIRK",
+   "name": "Birkenstock Holding plc",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 2.15,
+   "grade": "weak",
+   "strategy": "三日急跌反彈",
+   "how": "明天開盤買；跌 12% 停損、漲 8% 停利；最多抱 20 個交易日",
+   "desc": "3 天內跌超過 8%，賭它反彈",
+   "close": 25.23,
+   "ret1": 0.008796,
+   "volratio": 3.24,
+   "stop_price": 22.2,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "波段",
+   "pool": "一般股",
+   "ticker": "GME",
+   "code": "GME",
+   "name": "GameStop",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 1.8142,
+   "grade": "weak",
+   "strategy": "三日急跌反彈",
+   "how": "明天開盤買；跌 12% 停損、漲 8% 停利；最多抱 20 個交易日",
+   "desc": "3 天內跌超過 8%，賭它反彈",
+   "close": 20.8,
+   "ret1": -0.175585,
+   "volratio": 4.97,
+   "stop_price": 18.3,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "波段",
+   "pool": "一般股",
+   "ticker": "APLD",
+   "code": "APLD",
+   "name": "Applied Digital",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 1.7454,
+   "grade": "weak",
+   "strategy": "三日急跌反彈",
+   "how": "明天開盤買；跌 12% 停損、漲 8% 停利；最多抱 20 個交易日",
+   "desc": "3 天內跌超過 8%，賭它反彈",
+   "close": 10.66,
+   "ret1": -0.083763,
+   "volratio": 1.07,
+   "stop_price": 9.39,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "波段",
+   "pool": "一般股",
+   "ticker": "PFG",
+   "code": "PFG",
+   "name": "Principal Financial Group Inc",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 1.7314,
+   "grade": "weak",
+   "strategy": "三日急跌反彈",
+   "how": "明天開盤買；跌 12% 停損、漲 8% 停利；最多抱 20 個交易日",
+   "desc": "3 天內跌超過 8%，賭它反彈",
+   "close": 89.64,
+   "ret1": -0.086332,
+   "volratio": 4.72,
+   "stop_price": 78.88,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "波段",
+   "pool": "一般股",
+   "ticker": "KVYO",
+   "code": "KVYO",
+   "name": "Klaviyo",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 1.6513,
+   "grade": "weak",
+   "strategy": "三日急跌反彈",
+   "how": "明天開盤買；跌 12% 停損、漲 8% 停利；最多抱 20 個交易日",
+   "desc": "3 天內跌超過 8%，賭它反彈",
+   "close": 19.87,
+   "ret1": -0.058294,
+   "volratio": 1.54,
+   "stop_price": 17.49,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "波段",
+   "pool": "熱門股",
+   "ticker": "TDG",
+   "code": "TDG",
+   "name": "Transdigm Group Incorporated",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 1.607,
+   "grade": "weak",
+   "strategy": "爆量突破20日高",
+   "how": "明天開盤買；跌 12% 停損、漲 15% 停利；最多抱 20 個交易日",
+   "desc": "收盤創 20 天新高，成交量是平常 1.5 倍以上",
+   "close": 1285.67,
+   "ret1": 0.018982,
+   "volratio": 1.61,
+   "stop_price": 1131.39,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "波段",
+   "pool": "熱門股",
+   "ticker": "LYV",
+   "code": "LYV",
+   "name": "Live Nation Entertainment",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 1.5799,
+   "grade": "weak",
+   "strategy": "爆量突破20日高",
+   "how": "明天開盤買；跌 12% 停損、漲 15% 停利；最多抱 20 個交易日",
+   "desc": "收盤創 20 天新高，成交量是平常 1.5 倍以上",
+   "close": 195.93,
+   "ret1": 0.013186,
+   "volratio": 1.58,
+   "stop_price": 172.42,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "波段",
+   "pool": "一般股",
+   "ticker": "GTLB",
+   "code": "GTLB",
+   "name": "GitLab",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 1.5649,
+   "grade": "weak",
+   "strategy": "三日急跌反彈",
+   "how": "明天開盤買；跌 12% 停損、漲 8% 停利；最多抱 20 個交易日",
+   "desc": "3 天內跌超過 8%，賭它反彈",
+   "close": 48.62,
+   "ret1": -0.033784,
+   "volratio": 0.87,
+   "stop_price": 42.79,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "波段",
+   "pool": "熱門股",
+   "ticker": "META",
+   "code": "META",
+   "name": "Meta Platforms",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 1.5185,
+   "grade": "weak",
+   "strategy": "爆量突破20日高",
+   "how": "明天開盤買；跌 12% 停損、漲 15% 停利；最多抱 20 個交易日",
+   "desc": "收盤創 20 天新高，成交量是平常 1.5 倍以上",
+   "close": 687.34,
+   "ret1": 0.058521,
+   "volratio": 1.52,
+   "stop_price": 604.86,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "波段",
+   "pool": "一般股",
+   "ticker": "SYM",
+   "code": "SYM",
+   "name": "Symbotic",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 1.3871,
+   "grade": "weak",
+   "strategy": "三日急跌反彈",
+   "how": "明天開盤買；跌 12% 停損、漲 8% 停利；最多抱 20 個交易日",
+   "desc": "3 天內跌超過 8%，賭它反彈",
+   "close": 31.48,
+   "ret1": -0.015327,
+   "volratio": 3.4,
+   "stop_price": 27.7,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  },
+  {
+   "play": "波段",
+   "pool": "一般股",
+   "ticker": "TWST",
+   "code": "TWST",
+   "name": "Twist Bioscience",
+   "side": "long",
+   "status": "✅ 出訊號",
+   "score": 1.3793,
+   "grade": "weak",
+   "strategy": "三日急跌反彈",
+   "how": "明天開盤買；跌 12% 停損、漲 8% 停利；最多抱 20 個交易日",
+   "desc": "3 天內跌超過 8%，賭它反彈",
+   "close": 98.44,
+   "ret1": -0.021957,
+   "volratio": 6.73,
+   "stop_price": 86.63,
+   "review": {
+    "level": "ok",
+    "text": ""
+   },
+   "pressure": {
+    "total": 0.0,
+    "inst": 0.0,
+    "news": 0.0,
+    "n_news": 0.0,
+    "lots": null
+   }
+  }
+ ],
+ "board": {
+  "buy": [],
+  "sell": []
+ },
+ "news": []
+}
